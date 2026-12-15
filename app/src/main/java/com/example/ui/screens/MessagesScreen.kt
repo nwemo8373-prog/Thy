@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.DeviceTelecomHelper
+import com.example.data.device.DeviceSmsProvider
 import com.example.domain.model.CallixLocalizedStrings
 import com.example.domain.model.SmsThread
 import com.example.ui.components.CallerIdBadge
@@ -88,6 +89,7 @@ fun MessagesScreen(
     onCallAudio: (name: String, phone: String) -> Unit,
     onCallVideo: (name: String, phone: String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenPermissions: () -> Unit = {},
 ) {
     val activeThread = remember(threads, activeThreadId) {
         threads.firstOrNull { it.id == activeThreadId }
@@ -193,11 +195,38 @@ fun MessagesScreen(
             }
         }
 
+        val ctx = LocalContext.current
+        val hasSmsPerm = remember(threads) { DeviceSmsProvider.hasReadSmsPermission(ctx) }
+
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (!hasSmsPerm) {
+                item(key = "sms_permission_banner") {
+                    androidx.compose.material3.Surface(
+                        onClick = onOpenPermissions,
+                        shape = RoundedCornerShape(16.dp),
+                        color = CallixCard,
+                        border = androidx.compose.foundation.BorderStroke(0.8.dp, ElectricBlue.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth().testTag("sms_permission_banner"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Shield, contentDescription = null, tint = ElectricBlue)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Enable Real SMS Inbox", style = MaterialTheme.typography.labelLarge, color = CallixTextPrimary)
+                                Text("Grant SMS permissions or set Callix as default SMS app.", style = MaterialTheme.typography.labelSmall, color = CallixTextSecondary)
+                            }
+                            Text("Enable", style = MaterialTheme.typography.labelLarge, color = ElectricBlue)
+                        }
+                    }
+                }
+            }
             items(filtered, key = { it.id }) { thread ->
                 SmsThreadRow(
                     thread = thread,

@@ -94,6 +94,7 @@ fun SettingsScreen(
     isOnline: Boolean,
     isCloudBacked: Boolean = true,
     onBack: () -> Unit,
+    onOpenPermissions: () -> Unit = {},
     onOpenPaywall: () -> Unit,
     onRestorePurchases: () -> Unit,
     onUpdateSettings: (Map<String, Any>) -> Unit,
@@ -267,6 +268,14 @@ fun SettingsScreen(
                         title = "1. Profile & Account",
                         subtitle = "Photo, display name, how others see me, data export",
                         onClick = { activeSection = SettingsSection.PROFILE_ACCOUNT },
+                    )
+                    IosGroupDivider()
+                    IosSettingsRow(
+                        icon = Icons.Filled.Shield,
+                        iconTint = CallixGreen,
+                        title = "Permissions & Default Roles",
+                        subtitle = "Default Dialer, Default SMS, Call Screening & 13 OS permissions",
+                        onClick = onOpenPermissions,
                     )
                     IosGroupDivider()
                     IosSettingsRow(

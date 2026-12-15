@@ -76,6 +76,27 @@ data class CachedSmsThreadEntity(
     val updatedAtMillis: Long = System.currentTimeMillis(),
 )
 
+@Entity(tableName = "blocked_numbers")
+data class BlockedNumberEntity(
+    @PrimaryKey val normalizedNumber: String,
+    val phoneNumber: String,
+    val label: String,
+    val reason: String,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+@Entity(tableName = "contact_customizations")
+data class ContactCustomizationEntity(
+    @PrimaryKey val normalizedNumber: String,
+    val customDisplayName: String,
+    val customRingtone: String,
+    val vibrationPattern: String,
+    val callBackground: String,
+    val groupName: String,
+    val notes: String,
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+)
+
 @Dao
 interface CallixCacheDao {
     @Query("SELECT * FROM cached_contacts WHERE userId = :userId ORDER BY displayName COLLATE NOCASE ASC")
@@ -134,6 +155,29 @@ interface CallixCacheDao {
 
     @Query("DELETE FROM cached_call_logs WHERE userId = :userId")
     suspend fun clearCallLogs(userId: String)
+
+    // Real-device CallScreeningService & Blocklist Room queries
+    @Query("SELECT * FROM blocked_numbers ORDER BY createdAtMillis DESC")
+    fun observeBlockedEntities(): Flow<List<BlockedNumberEntity>>
+
+    @Query("SELECT * FROM blocked_numbers WHERE normalizedNumber = :normalized LIMIT 1")
+    suspend fun findBlockedByNumber(normalized: String): BlockedNumberEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertBlockedNumber(item: BlockedNumberEntity)
+
+    @Query("DELETE FROM blocked_numbers WHERE normalizedNumber = :normalized")
+    suspend fun deleteBlockedByNormalized(normalized: String)
+
+    // Per-contact customization Room queries
+    @Query("SELECT * FROM contact_customizations")
+    fun observeContactCustomizations(): Flow<List<ContactCustomizationEntity>>
+
+    @Query("SELECT * FROM contact_customizations WHERE normalizedNumber = :normalized LIMIT 1")
+    suspend fun findCustomizationByNumber(normalized: String): ContactCustomizationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCustomization(item: ContactCustomizationEntity)
 }
 
 @Database(
@@ -141,8 +185,10 @@ interface CallixCacheDao {
         CachedContactEntity::class,
         CachedCallLogEntity::class,
         CachedSmsThreadEntity::class,
+        BlockedNumberEntity::class,
+        ContactCustomizationEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class CallixRoomDatabase : RoomDatabase() {

@@ -167,4 +167,57 @@ class ExampleRobolectricTest {
         assertTrue(arStrings.isRtl)
         assertEquals("لوحة المفاتيح", arStrings.tabKeypad)
     }
+
+    @Test
+    fun `room stores blocked numbers and contact customizations for offline CallScreening`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, CallixRoomDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val dao = db.cacheDao()
+
+        dao.upsertBlockedNumber(
+            com.example.data.cache.BlockedNumberEntity(
+                normalizedNumber = "18885550194",
+                phoneNumber = "+1 888 555 0194",
+                label = "Spam Robocall",
+                reason = "Blocked in test",
+            )
+        )
+        val foundBlock = dao.findBlockedByNumber("18885550194")
+        assertNotNull(foundBlock)
+        assertEquals("Spam Robocall", foundBlock?.label)
+
+        dao.upsertCustomization(
+            com.example.data.cache.ContactCustomizationEntity(
+                normalizedNumber = "971503918820",
+                customDisplayName = "Amira VIP",
+                customRingtone = "Neon Horizon",
+                vibrationPattern = "Rapid Pulse",
+                callBackground = "Aurora Borealis",
+                groupName = "VIP",
+                notes = "Executive direct line",
+            )
+        )
+        val custom = dao.findCustomizationByNumber("971503918820")
+        assertNotNull(custom)
+        assertEquals("VIP", custom?.groupName)
+        assertEquals("Neon Horizon", custom?.customRingtone)
+
+        dao.deleteBlockedByNormalized("18885550194")
+        assertNull(dao.findBlockedByNumber("18885550194"))
+        db.close()
+    }
+
+    @Test
+    fun `smart merge detects duplicate phone numbers and identical names`() {
+        val list = listOf(
+            ContactRecord(id = "1", displayName = "Omar Hassan", phoneNumber = "+971 50 123 4567", groupName = "Work"),
+            ContactRecord(id = "2", displayName = "Omar H.", phoneNumber = "0501234567", groupName = "General"),
+            ContactRecord(id = "3", displayName = "Lina Kareem", phoneNumber = "+1 415 555 0101", groupName = "Family"),
+        )
+        val suggestions = com.example.data.device.DeviceContactsProvider.findSmartMergeSuggestions(list)
+        assertEquals(1, suggestions.size)
+        assertTrue(suggestions.first().reason.contains("Same phone number"))
+    }
 }

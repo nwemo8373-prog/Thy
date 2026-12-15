@@ -39,9 +39,18 @@ data class ContactRecord(
     val vibrationPattern: String = "Heartbeat",
     val callBackground: String = "Midnight Blue",
     val photoUri: String = "",
+    val groupName: String = "General",
+    val sourceContactId: String? = null,
     val savedByOthers: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+data class DuplicateMergeSuggestion(
+    val id: String,
+    val primary: ContactRecord,
+    val duplicate: ContactRecord,
+    val reason: String,
 )
 
 @Keep

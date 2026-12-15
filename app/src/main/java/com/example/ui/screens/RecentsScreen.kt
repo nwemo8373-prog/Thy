@@ -82,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.DeviceTelecomHelper
 import com.example.data.cache.CallixAppSettings
+import com.example.data.device.DeviceCallLogProvider
 import com.example.domain.model.AiCallSummary
 import com.example.domain.model.CallDirection
 import com.example.domain.model.CallLogEntry
@@ -118,6 +119,7 @@ fun RecentsScreen(
     appSettings: CallixAppSettings,
     isPro: Boolean,
     onOpenSettings: () -> Unit,
+    onOpenPermissions: () -> Unit = {},
     onCallAudio: (CallLogEntry) -> Unit,
     onCallVideo: (CallLogEntry) -> Unit,
     onMessageEntry: (CallLogEntry) -> Unit,
@@ -293,6 +295,8 @@ fun RecentsScreen(
             }
         }
 
+        val hasCallLogPerm = remember(callLogs) { DeviceCallLogProvider.hasReadPermission(context) }
+
         if (filtered.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("No calls in this filter", style = MaterialTheme.typography.bodyLarge, color = CallixTextSecondary)
@@ -303,6 +307,30 @@ fun RecentsScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                if (!hasCallLogPerm) {
+                    item(key = "call_log_perm_banner") {
+                        Surface(
+                            onClick = onOpenPermissions,
+                            shape = RoundedCornerShape(16.dp),
+                            color = CallixCard,
+                            border = androidx.compose.foundation.BorderStroke(0.8.dp, ElectricBlue.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth().testTag("recents_permission_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.Shield, contentDescription = null, tint = ElectricBlue)
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Sync Device Call History", style = MaterialTheme.typography.labelLarge, color = CallixTextPrimary)
+                                    Text("Grant Call Log & Phone permissions for live carrier history.", style = MaterialTheme.typography.labelSmall, color = CallixTextSecondary)
+                                }
+                                Text("Allow", style = MaterialTheme.typography.labelLarge, color = ElectricBlue)
+                            }
+                        }
+                    }
+                }
                 items(filtered, key = { it.id }) { entry ->
                     val dismissState = rememberSwipeToDismissBoxState()
                     LaunchedEffect(dismissState.currentValue) {

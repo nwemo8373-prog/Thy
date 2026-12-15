@@ -66,6 +66,7 @@ import com.example.domain.model.CallViaOption
 import com.example.domain.model.CallerIdLookupResult
 import com.example.domain.model.CallixLocalizedStrings
 import com.example.domain.model.ContactRecord
+import com.example.domain.model.SimSlot
 import com.example.ui.components.CallerIdBadge
 import com.example.ui.components.ReportSpamDialog
 import com.example.ui.components.WhatsAppPillButton
@@ -87,6 +88,7 @@ fun KeypadScreen(
     strings: CallixLocalizedStrings,
     digits: String,
     selectedSimSlot: Int,
+    simSlots: List<SimSlot> = MockSeedData.simSlots,
     selectedCallVia: CallViaOption,
     appSettings: CallixAppSettings,
     t9Matches: List<ContactRecord>,
@@ -105,7 +107,7 @@ fun KeypadScreen(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val activeSim = MockSeedData.simSlots.firstOrNull { it.slotIndex == selectedSimSlot } ?: MockSeedData.simSlots.first()
+    val activeSim = simSlots.firstOrNull { it.slotIndex == selectedSimSlot } ?: simSlots.firstOrNull() ?: MockSeedData.simSlots.first()
     var showReportDialog by remember { mutableStateOf(false) }
 
     val geoInfo = remember(digits) {

@@ -47,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -71,22 +72,17 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.billing.PlayBillingManager
 import com.example.core.auth.CallixSession
 import com.example.core.auth.LocalAuthStore
 import com.example.core.firebase.FirebaseAvailability
 import com.example.core.firebase.attemptAutoSignIn
 import com.example.core.firebase.configureAppCheck
+import com.example.core.firebase.findActivity
 import com.example.core.firebase.safeAuthStateFlow
 import com.example.core.firebase.safeCurrentFirebaseUser
 import com.example.core.firebase.signOutUser
-import com.example.data.AiCallSummaryRepository
-import com.example.data.CallixFirestoreRepository
-import com.example.data.LocalCallixRepository
-import com.example.data.cache.CallixRoomDatabase
-import com.example.data.cache.CallixSettingsDataStore
-import com.example.data.cache.ConnectivityMonitor
+import com.example.di.CallixContainer
 import com.example.domain.model.CallixTab
 import com.example.domain.model.UserProfile
 import com.example.domain.model.stringsForLanguage
@@ -99,6 +95,7 @@ import com.example.ui.screens.FavoritesScreen
 import com.example.ui.screens.KeypadScreen
 import com.example.ui.screens.MessagesScreen
 import com.example.ui.screens.PaywallScreen
+import com.example.ui.screens.PermissionsFlowScreen
 import com.example.ui.screens.RecentsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.CallixBlack
@@ -107,28 +104,48 @@ import com.example.ui.theme.CallixSeparator
 import com.example.ui.theme.CallixTextPrimary
 import com.example.ui.theme.CallixTextSecondary
 import com.example.ui.theme.CallixTheme
-import com.example.ui.theme.ElectricBlue
 import com.example.ui.viewmodel.CallixViewModel
 import com.example.ui.viewmodel.FirestoreState
-import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
+    private var incomingNumberState by mutableStateOf("")
+    private var incomingTabState by mutableStateOf(CallixTab.KEYPAD)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         configureAppCheck(this, intent)
+        handleIncomingIntent(intent)
 
         enableEdgeToEdge()
-        val initialPhone = extractDialOrSmsNumber(intent)
-        val initialTab = CallixTab.KEYPAD
 
         setContent {
             CallixTheme {
                 CallixRoot(
-                    initialPhoneNumber = initialPhone.orEmpty(),
-                    initialTab = initialTab,
+                    initialPhoneNumber = incomingNumberState,
+                    initialTab = incomingTabState,
                 )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        val number = extractDialOrSmsNumber(intent).orEmpty()
+        if (number.isNotBlank()) {
+            incomingNumberState = number
+        }
+        val tabExtra = intent?.getStringExtra("callix_open_tab")
+        val scheme = intent?.data?.scheme
+        incomingTabState = when {
+            tabExtra == "keypad" || scheme == "tel" -> CallixTab.KEYPAD
+            scheme in listOf("sms", "smsto", "mms", "mmsto") -> CallixTab.MESSAGES
+            else -> CallixTab.KEYPAD
         }
     }
 
@@ -218,36 +235,26 @@ private fun CallixAuthenticatedShell(
     initialTab: CallixTab,
     onSignOut: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val container = remember(context) { CallixContainer(context) }
     val uid = session.uid
     val viewModel: CallixViewModel = viewModel(
         key = "${uid}_${session.isCloudBacked}",
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY]) { "APPLICATION_KEY missing" }
-                val repository = if (session.isCloudBacked && FirebaseAvailability.isFirebaseAvailable(app)) {
-                    val databaseId = FirebaseAvailability.getFirestoreDatabaseId(app)
-                    val db = FirebaseFirestore.getInstance(databaseId)
-                    CallixFirestoreRepository(db)
-                } else {
-                    LocalCallixRepository(
-                        context = app,
-                        userId = uid,
-                        defaultPhoneNumber = session.phoneNumber,
-                    )
-                }
-                CallixViewModel(
-                    repository = repository,
-                    aiRepository = AiCallSummaryRepository(app),
-                    cacheDao = CallixRoomDatabase.getInstance(app).cacheDao(),
-                    settingsStore = CallixSettingsDataStore(app),
-                    connectivityMonitor = ConnectivityMonitor(app),
-                    currentUserId = uid,
-                    userDisplayName = session.displayName,
-                    userEmail = session.email,
-                )
-            }
-        },
+        factory = container.viewModelFactory(session),
     )
+
+    val billingManager = remember(context, viewModel) {
+        PlayBillingManager(context) { tierId, msg ->
+            viewModel.updateSettings(mapOf("subscriptionTier" to tierId))
+            viewModel.showBanner(msg)
+        }
+    }
+
+    DisposableEffect(billingManager) {
+        billingManager.connectAndQuery()
+        onDispose { billingManager.release() }
+    }
 
     LaunchedEffect(initialPhoneNumber) {
         if (initialPhoneNumber.isNotBlank()) {
@@ -257,11 +264,13 @@ private fun CallixAuthenticatedShell(
 
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val contactsState by viewModel.contactsState.collectAsStateWithLifecycle()
+    val mergeSuggestions by viewModel.mergeSuggestions.collectAsStateWithLifecycle()
     val blockedState by viewModel.blockedState.collectAsStateWithLifecycle()
     val remindersState by viewModel.remindersState.collectAsStateWithLifecycle()
     val aiSummariesState by viewModel.aiSummariesState.collectAsStateWithLifecycle()
     val callLogs by viewModel.callLogs.collectAsStateWithLifecycle()
     val smsThreads by viewModel.smsThreads.collectAsStateWithLifecycle()
+    val deviceSimSlots by viewModel.deviceSimSlots.collectAsStateWithLifecycle()
     val dialDigits by viewModel.dialpadDigits.collectAsStateWithLifecycle()
     val selectedSim by viewModel.selectedSimSlot.collectAsStateWithLifecycle()
     val selectedCallVia by viewModel.selectedCallVia.collectAsStateWithLifecycle()
@@ -294,6 +303,7 @@ private fun CallixAuthenticatedShell(
     var activeSmsThreadId by remember { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var showPaywall by remember { mutableStateOf(false) }
+    var showPermissions by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(statusBanner) {
@@ -329,7 +339,7 @@ private fun CallixAuthenticatedShell(
                         }
                     },
                     bottomBar = {
-                        if (!isExpandedWidth && !showSettings && !showPaywall) {
+                        if (!isExpandedWidth && !showSettings && !showPaywall && !showPermissions) {
                             CallixBottomBar(
                                 activeTab = activeTab,
                                 strings = strings,
@@ -347,7 +357,7 @@ private fun CallixAuthenticatedShell(
                             .fillMaxSize()
                             .padding(innerPadding),
                     ) {
-                        if (isExpandedWidth && !showSettings && !showPaywall) {
+                        if (isExpandedWidth && !showSettings && !showPaywall && !showPermissions) {
                             CallixNavigationRail(
                                 activeTab = activeTab,
                                 strings = strings,
@@ -385,6 +395,7 @@ private fun CallixAuthenticatedShell(
                                     appSettings = appSettings,
                                     isPro = isPro,
                                     onOpenSettings = { showSettings = true },
+                                    onOpenPermissions = { showPermissions = true },
                                     onCallAudio = { entry ->
                                         viewModel.startOutgoingCall(entry.displayName, entry.phoneNumber, false, entry.photoUri)
                                     },
@@ -418,15 +429,18 @@ private fun CallixAuthenticatedShell(
                                 CallixTab.CONTACTS -> ContactsScreen(
                                     strings = strings,
                                     contacts = contacts,
+                                    mergeSuggestions = mergeSuggestions,
                                     isPro = isPro,
                                     profileViewsCount = profile.profileViewsCount,
                                     onOpenSettings = { showSettings = true },
+                                    onOpenPermissions = { showPermissions = true },
                                     onOpenProfileViewers = {
                                         if (!isPro) showPaywall = true else showSettings = true
                                     },
                                     onSaveContact = viewModel::saveContact,
                                     onToggleFavorite = viewModel::toggleContactFavorite,
                                     onDeleteContact = viewModel::deleteContact,
+                                    onMergeSuggestion = viewModel::mergeContacts,
                                     onCallAudio = { c ->
                                         viewModel.startOutgoingCall(c.displayName, c.phoneNumber, false, c.photoUri)
                                     },
@@ -447,6 +461,7 @@ private fun CallixAuthenticatedShell(
                                     strings = strings,
                                     digits = dialDigits,
                                     selectedSimSlot = selectedSim,
+                                    simSlots = deviceSimSlots,
                                     selectedCallVia = selectedCallVia,
                                     appSettings = appSettings,
                                     t9Matches = viewModel.matchT9Contacts(dialDigits),
@@ -488,6 +503,7 @@ private fun CallixAuthenticatedShell(
                                         viewModel.startOutgoingCall(name, num, true)
                                     },
                                     onOpenSettings = { showSettings = true },
+                                    onOpenPermissions = { showPermissions = true },
                                 )
                             }
                         }
@@ -507,8 +523,12 @@ private fun CallixAuthenticatedShell(
                         isOnline = isOnline,
                         isCloudBacked = session.isCloudBacked,
                         onBack = { showSettings = false },
+                        onOpenPermissions = { showPermissions = true },
                         onOpenPaywall = { showPaywall = true },
-                        onRestorePurchases = viewModel::restorePurchases,
+                        onRestorePurchases = {
+                            billingManager.restoreSubscriptions()
+                            viewModel.restorePurchases()
+                        },
                         onUpdateSettings = viewModel::updateSettings,
                         onUpdateAppSettings = viewModel::updateAppSettings,
                         onResetSection = viewModel::resetSettingsSection,
@@ -523,13 +543,27 @@ private fun CallixAuthenticatedShell(
                     )
                 }
 
+                if (showPermissions) {
+                    PermissionsFlowScreen(
+                        onClose = { showPermissions = false },
+                        onPermissionsUpdated = { viewModel.refreshAllDeviceData() },
+                    )
+                }
+
                 if (showPaywall) {
                     PaywallScreen(
                         strings = strings,
                         currentTier = profile.subscriptionTier,
                         onClose = { showPaywall = false },
-                        onSubscribe = viewModel::subscribeToPlan,
-                        onRestorePurchases = viewModel::restorePurchases,
+                        onSubscribe = { plan ->
+                            if (!billingManager.launchSubscriptionFlow(activity, plan)) {
+                                viewModel.subscribeToPlan(plan)
+                            }
+                        },
+                        onRestorePurchases = {
+                            billingManager.restoreSubscriptions()
+                            viewModel.restorePurchases()
+                        },
                     )
                 }
 

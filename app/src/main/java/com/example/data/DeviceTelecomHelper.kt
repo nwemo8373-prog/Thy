@@ -1,19 +1,26 @@
 package com.example.data
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.RingtoneManager
 import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.example.core.firebase.findActivity
+import com.example.domain.model.SimSlot
 
 data class CountryCarrierInfo(
     val country: String,
@@ -38,6 +45,15 @@ object DeviceTelecomHelper {
             roleManager?.isRoleHeld(RoleManager.ROLE_SMS) == true
         } else {
             android.provider.Telephony.Sms.getDefaultSmsPackage(context) == context.packageName
+        }
+    }
+
+    fun isCallScreeningHeld(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = context.getSystemService(RoleManager::class.java)
+            roleManager?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
+        } else {
+            false
         }
     }
 
@@ -69,6 +85,69 @@ object DeviceTelecomHelper {
                 putExtra(android.provider.Telephony.Sms.Intents.EXTRA_PACKAGE_NAME, context.packageName)
             }
         }
+    }
+
+    fun createCallScreeningIntent(context: Context): Intent? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = context.getSystemService(RoleManager::class.java)
+            if (roleManager?.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) == true) {
+                roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun getDeviceSimSlots(context: Context): List<SimSlot> {
+        val phoneStateGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+        if (!phoneStateGranted) return MockSeedData.simSlots
+        return runCatching {
+            val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return MockSeedData.simSlots
+            val accounts: List<PhoneAccountHandle> = tm.callCapablePhoneAccounts
+            if (accounts.isEmpty()) return MockSeedData.simSlots
+            accounts.mapIndexed { idx, handle ->
+                val info = tm.getPhoneAccount(handle)
+                SimSlot(
+                    slotIndex = idx + 1,
+                    label = "SIM ${idx + 1}",
+                    carrier = info?.label?.toString()?.takeIf { it.isNotBlank() } ?: "Carrier ${idx + 1}",
+                    number = handle.id,
+                )
+            }
+        }.getOrDefault(MockSeedData.simSlots)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun placeRealTelecomCall(context: Context, phoneNumber: String, simSlot: Int): Boolean {
+        val clean = phoneNumber.trim()
+        if (clean.isEmpty()) return false
+        val callGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+        if (callGranted && tm != null) {
+            val placed = runCatching {
+                val uri = Uri.fromParts("tel", clean, null)
+                val extras = Bundle()
+                val readPhoneGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+                if (readPhoneGranted) {
+                    val handles = tm.callCapablePhoneAccounts
+                    val selectedHandle = handles.getOrNull((simSlot - 1).coerceAtLeast(0))
+                    if (selectedHandle != null) {
+                        extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, selectedHandle)
+                    }
+                }
+                tm.placeCall(uri, extras)
+                true
+            }.getOrElse {
+                Log.w("DeviceTelecom", "TelecomManager.placeCall failed: ${it.message}")
+                false
+            }
+            if (placed) return true
+        }
+        launchSystemDialerOrCall(context, clean, callGranted)
+        return false
     }
 
     fun openWhatsApp(
