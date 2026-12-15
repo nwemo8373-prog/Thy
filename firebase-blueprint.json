@@ -1,0 +1,147 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Callix user profile, preferences, and subscription tier.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "phoneNumber": { "type": "string", "description": "User primary phone number." },
+        "email": { "type": "string", "description": "User email address." },
+        "subscriptionTier": { "type": "string", "enum": ["free", "monthly", "yearly"] },
+        "languageCode": { "type": "string", "enum": ["en", "ar"] },
+        "blockUnknownCallers": { "type": "boolean" },
+        "silenceSpam": { "type": "boolean" },
+        "callerIdEnabled": { "type": "boolean" },
+        "callRecordingConsent": { "type": "boolean" },
+        "profileViewsCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "subscriptionTier",
+        "languageCode",
+        "blockUnknownCallers",
+        "silenceSpam",
+        "callerIdEnabled",
+        "callRecordingConsent",
+        "profileViewsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ContactRecord": {
+      "title": "ContactRecord",
+      "description": "User contact with per-contact customization and community saved-by-others tags.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "notes": { "type": "string" },
+        "favorite": { "type": "boolean" },
+        "blocked": { "type": "boolean" },
+        "customRingtone": { "type": "string" },
+        "vibrationPattern": { "type": "string" },
+        "callBackground": { "type": "string" },
+        "photoUri": { "type": "string" },
+        "savedByOthers": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "phoneNumber", "favorite", "blocked", "createdAt", "updatedAt"]
+    },
+    "BlockedNumber": {
+      "title": "BlockedNumber",
+      "description": "User-blocked phone numbers and labels.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "label": { "type": "string" },
+        "reason": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "phoneNumber", "createdAt", "updatedAt"]
+    },
+    "CallReminder": {
+      "title": "CallReminder",
+      "description": "Scheduled callback reminders.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "contactName": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "scheduledAtMillis": { "type": "integer" },
+        "note": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "contactName", "phoneNumber", "scheduledAtMillis", "completed", "createdAt", "updatedAt"]
+    },
+    "AiCallSummary": {
+      "title": "AiCallSummary",
+      "description": "Gemini AI-generated call summaries and action items.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "contactName": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "transcriptSnippet": { "type": "string" },
+        "summaryText": { "type": "string" },
+        "actionItems": { "type": "array" },
+        "sentiment": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "contactName", "phoneNumber", "transcriptSnippet", "summaryText", "sentiment", "createdAt", "updatedAt"]
+    },
+    "SpamReport": {
+      "title": "SpamReport",
+      "description": "User-submitted caller ID and spam reports.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "phoneNumber": { "type": "string" },
+        "reportedName": { "type": "string" },
+        "category": { "type": "string", "enum": ["telemarketer", "scam", "robocall", "fraud", "verified_business", "other"] },
+        "spamScore": { "type": "integer" },
+        "comment": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "phoneNumber", "category", "spamScore", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated Callix user profile and backup metadata."
+    },
+    "/users/{userId}/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/ContactRecord" },
+      "description": "Cloud-synced contacts and per-contact call customizations."
+    },
+    "/users/{userId}/blocked_numbers/{blockId}": {
+      "schema": { "$ref": "#/entities/BlockedNumber" },
+      "description": "Owner's blocked numbers list."
+    },
+    "/users/{userId}/call_reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/CallReminder" },
+      "description": "Owner's scheduled call reminders."
+    },
+    "/users/{userId}/ai_call_summaries/{summaryId}": {
+      "schema": { "$ref": "#/entities/AiCallSummary" },
+      "description": "Owner's Gemini AI call summaries."
+    },
+    "/spam_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/SpamReport" },
+      "description": "Owner-scoped spam and caller ID reports."
+    }
+  }
+}

@@ -1,0 +1,291 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidStringList(listVal, maxLen, maxItemLen) {
+      return listVal is list &&
+             listVal.size() <= maxLen &&
+             (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= maxItemLen));
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 30)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             data.subscriptionTier in ['free', 'monthly', 'yearly'] &&
+             data.languageCode in ['en', 'ar'] &&
+             data.blockUnknownCallers is bool &&
+             data.silenceSpam is bool &&
+             data.callerIdEnabled is bool &&
+             data.callRecordingConsent is bool &&
+             data.profileViewsCount is int && data.profileViewsCount >= 0 && data.profileViewsCount <= 1000000;
+    }
+
+    function isValidContactRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.phoneNumber is string && data.phoneNumber.size() >= 1 && data.phoneNumber.size() <= 30 &&
+             data.favorite is bool &&
+             data.blocked is bool &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             (!('customRingtone' in data) || (data.customRingtone is string && data.customRingtone.size() <= 60)) &&
+             (!('vibrationPattern' in data) || (data.vibrationPattern is string && data.vibrationPattern.size() <= 40)) &&
+             (!('callBackground' in data) || (data.callBackground is string && data.callBackground.size() <= 40)) &&
+             (!('photoUri' in data) || (data.photoUri is string && data.photoUri.size() <= 500)) &&
+             (!('savedByOthers' in data) || isValidStringList(data.savedByOthers, 10, 50));
+    }
+
+    function isValidBlockedNumber(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.phoneNumber is string && data.phoneNumber.size() >= 1 && data.phoneNumber.size() <= 30 &&
+             (!('label' in data) || (data.label is string && data.label.size() <= 80)) &&
+             (!('reason' in data) || (data.reason is string && data.reason.size() <= 120));
+    }
+
+    function isValidCallReminder(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 80 &&
+             data.phoneNumber is string && data.phoneNumber.size() >= 1 && data.phoneNumber.size() <= 30 &&
+             data.scheduledAtMillis is int && data.scheduledAtMillis >= 0 &&
+             data.completed is bool &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 200));
+    }
+
+    function isValidAiCallSummary(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 80 &&
+             data.phoneNumber is string && data.phoneNumber.size() >= 1 && data.phoneNumber.size() <= 30 &&
+             data.transcriptSnippet is string && data.transcriptSnippet.size() >= 1 && data.transcriptSnippet.size() <= 2000 &&
+             data.summaryText is string && data.summaryText.size() >= 1 && data.summaryText.size() <= 2000 &&
+             data.sentiment is string && data.sentiment.size() >= 1 && data.sentiment.size() <= 30 &&
+             (!('actionItems' in data) || isValidStringList(data.actionItems, 10, 160));
+    }
+
+    function isValidSpamReport(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.phoneNumber is string && data.phoneNumber.size() >= 1 && data.phoneNumber.size() <= 30 &&
+             data.category in ['telemarketer', 'scam', 'robocall', 'fraud', 'verified_business', 'other'] &&
+             data.spamScore is int && data.spamScore >= 0 && data.spamScore <= 100 &&
+             (!('reportedName' in data) || (data.reportedName is string && data.reportedName.size() <= 80)) &&
+             (!('comment' in data) || (data.comment is string && data.comment.size() <= 300));
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'subscriptionTier', 'languageCode',
+                         'blockUnknownCallers', 'silenceSpam', 'callerIdEnabled',
+                         'callRecordingConsent', 'profileViewsCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'phoneNumber', 'email', 'subscriptionTier',
+                         'languageCode', 'blockUnknownCallers', 'silenceSpam', 'callerIdEnabled',
+                         'callRecordingConsent', 'profileViewsCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'phoneNumber', 'email', 'subscriptionTier',
+                         'languageCode', 'blockUnknownCallers', 'silenceSpam', 'callerIdEnabled',
+                         'callRecordingConsent', 'profileViewsCount', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /contacts/{contactId} {
+        allow get: if isOwner(userId) && isValidId(contactId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(contactId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'displayName', 'phoneNumber', 'favorite', 'blocked', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'displayName', 'phoneNumber', 'notes', 'favorite', 'blocked',
+                           'customRingtone', 'vibrationPattern', 'callBackground', 'photoUri',
+                           'savedByOthers', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidContactRecord(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(contactId) &&
+                         isValidContactRecord(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'phoneNumber', 'notes', 'favorite', 'blocked',
+                           'customRingtone', 'vibrationPattern', 'callBackground', 'photoUri',
+                           'savedByOthers', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(contactId);
+      }
+
+      match /blocked_numbers/{blockId} {
+        allow get: if isOwner(userId) && isValidId(blockId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(blockId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'phoneNumber', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'phoneNumber', 'label', 'reason', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidBlockedNumber(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(blockId) &&
+                         isValidBlockedNumber(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'phoneNumber', 'label', 'reason', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(blockId);
+      }
+
+      match /call_reminders/{reminderId} {
+        allow get: if isOwner(userId) && isValidId(reminderId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(reminderId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'contactName', 'phoneNumber', 'scheduledAtMillis', 'completed', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'contactName', 'phoneNumber', 'scheduledAtMillis', 'note', 'completed', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidCallReminder(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(reminderId) &&
+                         isValidCallReminder(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'contactName', 'phoneNumber', 'scheduledAtMillis', 'note', 'completed', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(reminderId);
+      }
+
+      match /ai_call_summaries/{summaryId} {
+        allow get: if isOwner(userId) && isValidId(summaryId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(summaryId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'contactName', 'phoneNumber', 'transcriptSnippet',
+                           'summaryText', 'sentiment', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'contactName', 'phoneNumber', 'transcriptSnippet',
+                           'summaryText', 'actionItems', 'sentiment', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidAiCallSummary(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(summaryId) &&
+                         isValidAiCallSummary(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'summaryText', 'actionItems', 'sentiment', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(summaryId);
+      }
+    }
+
+    match /spam_reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'phoneNumber', 'category', 'spamScore', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'phoneNumber', 'reportedName', 'category', 'spamScore', 'comment', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidSpamReport(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       isValidSpamReport(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'reportedName', 'category', 'spamScore', 'comment', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(reportId) && existing().userId == request.auth.uid;
+    }
+  }
+}

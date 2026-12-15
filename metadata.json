@@ -1,0 +1,6 @@
+{
+  "name": "Callix",
+  "description": "Premium phone dialer, SMS messenger, caller-ID, HD video calling, and live voice changer app.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
