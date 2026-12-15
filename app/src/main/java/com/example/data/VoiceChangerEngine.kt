@@ -17,11 +17,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Real-time PCM audio voice modulator using AudioRecord + AudioTrack
- * when RECORD_AUDIO permission is granted. Applies live pitch resampling,
- * optional ring-modulation robot effect, and delay-buffer echo.
+ * when RECORD_AUDIO permission is granted. Supports pitch, speed, reverb,
+ * formant shaping, robot/alien ring modulation, and radio bandpass grit.
  */
 class VoiceChangerEngine {
 
@@ -36,15 +37,37 @@ class VoiceChangerEngine {
     private var currentPitch: Float = 1.0f
 
     @Volatile
-    private var currentEcho: Float = 0.0f
+    private var currentSpeed: Float = 1.0f
+
+    @Volatile
+    private var currentReverb: Float = 0.0f
+
+    @Volatile
+    private var currentFormant: Float = 1.0f
 
     @Volatile
     private var robotMode: Boolean = false
 
-    fun updateParameters(preset: VoicePreset, pitchSlider: Float) {
+    @Volatile
+    private var radioMode: Boolean = false
+
+    @Volatile
+    private var alienMode: Boolean = false
+
+    fun updateParameters(
+        preset: VoicePreset,
+        pitchSlider: Float,
+        speedSlider: Float = preset.speedFactor,
+        reverbSlider: Float = preset.reverbAmount,
+        formantSlider: Float = preset.formantFactor,
+    ) {
         currentPitch = pitchSlider.coerceIn(0.55f, 1.75f)
-        currentEcho = preset.echoAmount
+        currentSpeed = speedSlider.coerceIn(0.75f, 1.35f)
+        currentReverb = reverbSlider.coerceIn(0f, 0.85f)
+        currentFormant = formantSlider.coerceIn(0.65f, 1.45f)
         robotMode = preset.robotize
+        radioMode = preset.radioFilter
+        alienMode = preset.alienMod
     }
 
     @SuppressLint("MissingPermission")
@@ -108,9 +131,10 @@ class VoiceChangerEngine {
 
             val inputBuf = ShortArray(1024)
             val outputBuf = ShortArray(1024)
-            val echoRing = ShortArray(sampleRate / 3)
-            var echoIdx = 0
+            val reverbRing = ShortArray(sampleRate / 2)
+            var reverbIdx = 0
             var carrierPhase = 0.0
+            var prevSample = 0f
 
             try {
                 recorder.startRecording()
@@ -121,26 +145,42 @@ class VoiceChangerEngine {
                     val read = recorder.read(inputBuf, 0, inputBuf.size)
                     if (read <= 0) continue
 
-                    val pitch = currentPitch
-                    val echo = currentEcho
+                    val effectiveRatio = (currentPitch * (0.7f + 0.3f * currentFormant) * currentSpeed)
+                        .coerceIn(0.5f, 1.95f)
+                    val reverb = currentReverb
                     val robot = robotMode
+                    val radio = radioMode
+                    val alien = alienMode
                     var peak = 0
 
                     for (i in 0 until read) {
-                        val srcPos = ((i * pitch).roundToInt()).coerceIn(0, read - 1)
+                        val srcPos = ((i * effectiveRatio).roundToInt()).coerceIn(0, read - 1)
                         var sample = inputBuf[srcPos].toFloat()
 
                         if (robot) {
-                            val mod = kotlin.math.sin(carrierPhase)
+                            val mod = sin(carrierPhase)
                             carrierPhase += 2.0 * Math.PI * 55.0 / sampleRate
                             sample *= (0.4f + 0.6f * mod.toFloat())
                         }
 
-                        if (echo > 0.02f) {
-                            val delayed = echoRing[echoIdx].toFloat()
-                            sample += delayed * echo
-                            echoRing[echoIdx] = sample.coerceIn(-32767f, 32767f).toInt().toShort()
-                            echoIdx = (echoIdx + 1) % echoRing.size
+                        if (alien) {
+                            val mod = sin(carrierPhase)
+                            carrierPhase += 2.0 * Math.PI * 135.0 / sampleRate
+                            sample = sample * 0.65f + (sample * mod.toFloat()) * 0.55f
+                        }
+
+                        if (radio) {
+                            // High-pass emphasis + soft saturation for walkie-talkie radio texture
+                            val hp = sample - prevSample * 0.82f
+                            prevSample = sample
+                            sample = (hp * 1.35f).coerceIn(-16000f, 16000f)
+                        }
+
+                        if (reverb > 0.02f) {
+                            val delayed = reverbRing[reverbIdx].toFloat()
+                            sample += delayed * reverb
+                            reverbRing[reverbIdx] = sample.coerceIn(-32767f, 32767f).toInt().toShort()
+                            reverbIdx = (reverbIdx + 1) % reverbRing.size
                         }
 
                         val clamped = sample.coerceIn(-32767f, 32767f).toInt().toShort()

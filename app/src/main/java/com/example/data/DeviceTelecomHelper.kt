@@ -15,6 +15,11 @@ import android.telecom.TelecomManager
 import android.util.Log
 import com.example.core.firebase.findActivity
 
+data class CountryCarrierInfo(
+    val country: String,
+    val carrier: String,
+)
+
 object DeviceTelecomHelper {
 
     fun isDefaultDialer(context: Context): Boolean {
@@ -66,19 +71,70 @@ object DeviceTelecomHelper {
         }
     }
 
-    fun openWhatsApp(context: Context, phoneNumber: String): Boolean {
-        val digits = phoneNumber.filter { it.isDigit() }
+    fun openWhatsApp(
+        context: Context,
+        phoneNumber: String,
+        businessPreferred: Boolean = false,
+        autoAddCountryCode: Boolean = true,
+    ): Boolean {
+        var digits = phoneNumber.filter { it.isDigit() }
         if (digits.isEmpty()) return false
+        if (autoAddCountryCode && digits.length == 10 && !phoneNumber.trim().startsWith("+")) {
+            digits = "1$digits"
+        }
         val uri = Uri.parse("https://wa.me/$digits")
-        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+        val targetPkg = if (businessPreferred) "com.whatsapp.w4b" else "com.whatsapp"
+        val targeted = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage(targetPkg)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return try {
-            context.startActivity(intent)
+            context.startActivity(targeted)
             true
+        } catch (_: Exception) {
+            val fallback = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(fallback)
+                true
+            } catch (e: Exception) {
+                Log.w("DeviceTelecom", "Could not open WhatsApp link: ${e.message}")
+                false
+            }
+        }
+    }
+
+    fun resolveCountryAndCarrier(phoneNumber: String): CountryCarrierInfo {
+        val clean = phoneNumber.trim()
+        val digits = clean.filter { it.isDigit() }
+        return when {
+            clean.startsWith("+971") || digits.startsWith("971") -> CountryCarrierInfo("UAE 🇦🇪", "e& / du 5G")
+            clean.startsWith("+966") || digits.startsWith("966") -> CountryCarrierInfo("Saudi Arabia 🇸🇦", "stc 5G")
+            clean.startsWith("+20") || digits.startsWith("20") -> CountryCarrierInfo("Egypt 🇪🇬", "Vodafone EG")
+            clean.startsWith("+44") || digits.startsWith("44") -> CountryCarrierInfo("United Kingdom 🇬🇧", "EE / Vodafone UK")
+            clean.startsWith("+46") || digits.startsWith("46") -> CountryCarrierInfo("Sweden 🇸🇪", "Telia SE")
+            clean.startsWith("+1 800") || clean.startsWith("+1 888") -> CountryCarrierInfo("US Toll-Free 🇺🇸", "Toll-Free VoIP")
+            clean.startsWith("+1") || digits.startsWith("1") || digits.length == 10 -> CountryCarrierInfo("United States 🇺🇸", "Callix / AT&T 5G")
+            else -> CountryCarrierInfo("International 🌐", "Global Carrier")
+        }
+    }
+
+    fun shareTextExport(context: Context, title: String, content: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_TEXT, content)
+        }
+        val chooser = Intent.createChooser(intent, title).apply {
+            if (context.findActivity() == null) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        try {
+            context.startActivity(chooser)
         } catch (e: Exception) {
-            Log.w("DeviceTelecom", "Could not open WhatsApp link: ${e.message}")
-            false
+            Log.w("DeviceTelecom", "Unable to launch export chooser: ${e.message}")
         }
     }
 

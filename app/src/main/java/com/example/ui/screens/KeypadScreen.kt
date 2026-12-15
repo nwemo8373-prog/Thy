@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -9,12 +11,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,15 +28,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Voicemail
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +61,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.DeviceTelecomHelper
 import com.example.data.MockSeedData
+import com.example.data.cache.CallixAppSettings
+import com.example.domain.model.CallViaOption
 import com.example.domain.model.CallerIdLookupResult
 import com.example.domain.model.CallixLocalizedStrings
 import com.example.domain.model.ContactRecord
@@ -66,10 +74,10 @@ import com.example.ui.theme.CallixCard
 import com.example.ui.theme.CallixCardElevated
 import com.example.ui.theme.CallixGreen
 import com.example.ui.theme.CallixRed
-import com.example.ui.theme.CallixRedSoft
 import com.example.ui.theme.CallixSeparator
 import com.example.ui.theme.CallixTextPrimary
 import com.example.ui.theme.CallixTextSecondary
+import com.example.ui.theme.CyanGlow
 import com.example.ui.theme.ElectricBlue
 import com.example.ui.theme.ElectricBlueSoft
 import com.example.ui.theme.MonoFontFamily
@@ -79,6 +87,8 @@ fun KeypadScreen(
     strings: CallixLocalizedStrings,
     digits: String,
     selectedSimSlot: Int,
+    selectedCallVia: CallViaOption,
+    appSettings: CallixAppSettings,
     t9Matches: List<ContactRecord>,
     callerIdResult: CallerIdLookupResult?,
     onDigitPress: (Char) -> Unit,
@@ -86,6 +96,7 @@ fun KeypadScreen(
     onClearDigits: () -> Unit,
     onSelectNumber: (String) -> Unit,
     onToggleSim: () -> Unit,
+    onSelectCallVia: (CallViaOption) -> Unit,
     onOpenSettings: () -> Unit,
     onCallAudio: (name: String, number: String) -> Unit,
     onCallVideo: (name: String, number: String) -> Unit,
@@ -97,9 +108,13 @@ fun KeypadScreen(
     val activeSim = MockSeedData.simSlots.firstOrNull { it.slotIndex == selectedSimSlot } ?: MockSeedData.simSlots.first()
     var showReportDialog by remember { mutableStateOf(false) }
 
+    val geoInfo = remember(digits) {
+        if (digits.filter { it.isDigit() }.length >= 2) DeviceTelecomHelper.resolveCountryAndCarrier(digits) else null
+    }
+
     val keys = remember {
         listOf(
-            listOf('1' to "", '2' to "ABC", '3' to "DEF"),
+            listOf('1' to "VM", '2' to "ABC", '3' to "DEF"),
             listOf('4' to "GHI", '5' to "JKL", '6' to "MNO"),
             listOf('7' to "PQRS", '8' to "TUV", '9' to "WXYZ"),
             listOf('*' to "", '0' to "+", '#' to ""),
@@ -110,31 +125,57 @@ fun KeypadScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(CallixBlack)
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 18.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Top bar with Dual-SIM toggle & Settings icon
+        // Top bar with Dual-SIM, Paste & Settings
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 10.dp),
+                .padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Surface(
-                onClick = onToggleSim,
-                shape = RoundedCornerShape(50),
-                color = CallixCard,
-                border = androidx.compose.foundation.BorderStroke(0.8.dp, CallixSeparator),
-                modifier = Modifier.testTag("keypad_sim_selector"),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    onClick = onToggleSim,
+                    shape = RoundedCornerShape(50),
+                    color = CallixCard,
+                    border = androidx.compose.foundation.BorderStroke(0.8.dp, CallixSeparator),
+                    modifier = Modifier.testTag("keypad_sim_selector"),
                 ) {
-                    Icon(Icons.Filled.SimCard, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("${activeSim.label} · ${activeSim.carrier}", style = MaterialTheme.typography.labelMedium, color = CallixTextPrimary)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.SimCard, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("${activeSim.label} · ${activeSim.carrier}", style = MaterialTheme.typography.labelMedium, color = CallixTextPrimary)
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        val clip = cm?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                        val cleaned = clip.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+                        if (cleaned.isNotBlank()) {
+                            onSelectNumber(cleaned.take(22))
+                        }
+                    },
+                    shape = RoundedCornerShape(50),
+                    color = CallixCard,
+                    border = androidx.compose.foundation.BorderStroke(0.8.dp, CallixSeparator),
+                    modifier = Modifier.testTag("keypad_paste_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.ContentPaste, contentDescription = "Paste number", tint = CyanGlow, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Paste", style = MaterialTheme.typography.labelMedium, color = CallixTextPrimary)
+                    }
                 }
             }
 
@@ -151,52 +192,98 @@ fun KeypadScreen(
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
 
-        // Caller ID & Spam Lookup Banner when digits match
-        AnimatedVisibility(visible = callerIdResult != null) {
-            callerIdResult?.let { lookup ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(CallixCard)
-                        .border(
-                            0.8.dp,
-                            if (lookup.spamScore >= 70) CallixRed.copy(alpha = 0.5f) else ElectricBlue.copy(alpha = 0.45f),
-                            RoundedCornerShape(18.dp),
-                        )
-                        .padding(12.dp),
+        // Call-Via Selector (SIM 1 / SIM 2 / Callix HD / WhatsApp)
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(vertical = 2.dp),
+        ) {
+            items(CallViaOption.entries) { option ->
+                val active = selectedCallVia == option
+                Surface(
+                    onClick = { onSelectCallVia(option) },
+                    shape = RoundedCornerShape(50),
+                    color = if (active) ElectricBlueSoft else CallixCard,
+                    border = androidx.compose.foundation.BorderStroke(
+                        0.8.dp,
+                        if (active) ElectricBlue else CallixSeparator,
+                    ),
                 ) {
+                    Text(
+                        text = if (strings.isRtl) option.labelAr else option.labelEn,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (active) ElectricBlue else CallixTextSecondary,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        // Caller ID & Spam Preview Card (name, spam score, country, carrier)
+        AnimatedVisibility(visible = appSettings.callerIdEnabled && (callerIdResult != null || geoInfo != null)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(CallixCard)
+                    .border(
+                        0.8.dp,
+                        if ((callerIdResult?.spamScore ?: 0) >= 70) CallixRed.copy(alpha = 0.55f) else ElectricBlue.copy(alpha = 0.4f),
+                        RoundedCornerShape(16.dp),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+            ) {
+                if (callerIdResult != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = lookup.bestKnownName,
+                                text = callerIdResult.bestKnownName,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = CallixTextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            Spacer(Modifier.height(3.dp))
+                            Spacer(Modifier.height(2.dp))
                             CallerIdBadge(
-                                spamScore = lookup.spamScore,
-                                tag = lookup.category,
-                                reportsCount = lookup.communityReports,
+                                spamScore = callerIdResult.spamScore,
+                                tag = callerIdResult.category,
+                                reportsCount = callerIdResult.communityReports,
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                text = "${callerIdResult.country} · ${callerIdResult.carrier}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CallixTextSecondary,
                             )
                         }
-                        IconButton(onClick = { onBlockNumber(lookup.phoneNumber, lookup.bestKnownName, "Blocked from Dialer") }) {
+                        IconButton(onClick = { onBlockNumber(callerIdResult.phoneNumber, callerIdResult.bestKnownName, "Blocked from Dialer") }) {
                             Icon(Icons.Filled.Block, contentDescription = "Block", tint = CallixRed)
                         }
                         IconButton(onClick = { showReportDialog = true }) {
                             Icon(Icons.Filled.Flag, contentDescription = "Report", tint = CallixRed)
                         }
                     }
+                } else if (geoInfo != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Public, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "${geoInfo.country} · ${geoInfo.carrier}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CallixTextPrimary,
+                        )
+                    }
                 }
             }
         }
 
-        // T9 live contact suggestions
-        AnimatedVisibility(visible = t9Matches.isNotEmpty() && callerIdResult == null) {
+        // T9 + Name + Number live suggestions
+        AnimatedVisibility(visible = t9Matches.isNotEmpty()) {
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -210,7 +297,7 @@ fun KeypadScreen(
                         color = CallixCard,
                         border = androidx.compose.foundation.BorderStroke(0.6.dp, CallixSeparator),
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                             Text(match.displayName, style = MaterialTheme.typography.labelLarge, color = CallixTextPrimary)
                             Text(
                                 text = match.phoneNumber,
@@ -227,7 +314,7 @@ fun KeypadScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(0.9f),
+                .weight(0.75f),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -243,24 +330,31 @@ fun KeypadScreen(
             )
         }
 
-        // Quick WhatsApp link when number has >= 5 digits
-        AnimatedVisibility(visible = digits.filter { it.isDigit() }.length >= 5) {
-            PaddingValuesRow(
-                onWhatsApp = { DeviceTelecomHelper.openWhatsApp(context, digits) },
-                label = strings.openInWhatsApp,
-            )
+        // Quick WhatsApp link when enabled & >= 5 digits
+        AnimatedVisibility(visible = appSettings.showWhatsAppButtons && digits.filter { it.isDigit() }.length >= 5) {
+            Box(modifier = Modifier.padding(bottom = 6.dp)) {
+                WhatsAppPillButton(
+                    label = strings.openInWhatsApp,
+                    onClick = {
+                        DeviceTelecomHelper.openWhatsApp(
+                            context = context,
+                            phoneNumber = digits,
+                            businessPreferred = appSettings.whatsAppType == "Business",
+                            autoAddCountryCode = appSettings.autoAddCountryCode,
+                        )
+                    },
+                )
+            }
         }
-
-        Spacer(Modifier.height(6.dp))
 
         // Keypad Grid
         Column(
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             keys.forEach { rowKeys ->
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     rowKeys.forEach { (digit, letters) ->
@@ -273,9 +367,10 @@ fun KeypadScreen(
                                 onDigitPress(digit)
                             },
                             onLongClick = {
-                                if (digit == '0') {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onDigitPress('+')
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                when (digit) {
+                                    '0' -> onDigitPress('+')
+                                    '1' -> onCallAudio("Voicemail", "*86")
                                 }
                             },
                         )
@@ -284,20 +379,19 @@ fun KeypadScreen(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
 
         // Call, HD Video Call & Backspace Row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 14.dp),
+                .padding(bottom = 10.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // In-App HD Video Call button
             Box(
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(54.dp)
                     .minimumInteractiveComponentSize()
                     .clip(CircleShape)
                     .background(ElectricBlueSoft)
@@ -308,26 +402,33 @@ fun KeypadScreen(
                     .testTag("keypad_video_call_button"),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Filled.Videocam, contentDescription = strings.videoCall, tint = ElectricBlue, modifier = Modifier.size(26.dp))
+                Icon(Icons.Filled.Videocam, contentDescription = strings.videoCall, tint = ElectricBlue, modifier = Modifier.size(25.dp))
             }
 
-            // Primary Green Audio Call button
             Box(
                 modifier = Modifier
-                    .size(72.dp)
+                    .size(68.dp)
                     .minimumInteractiveComponentSize()
                     .clip(CircleShape)
                     .background(CallixGreen)
                     .clickable(enabled = digits.isNotBlank()) {
-                        onCallAudio(callerIdResult?.bestKnownName ?: digits, digits)
+                        if (selectedCallVia == CallViaOption.WHATSAPP) {
+                            DeviceTelecomHelper.openWhatsApp(
+                                context = context,
+                                phoneNumber = digits,
+                                businessPreferred = appSettings.whatsAppType == "Business",
+                                autoAddCountryCode = appSettings.autoAddCountryCode,
+                            )
+                        } else {
+                            onCallAudio(callerIdResult?.bestKnownName ?: digits, digits)
+                        }
                     }
                     .testTag("keypad_audio_call_button"),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Filled.Call, contentDescription = strings.audioCall, tint = Color.White, modifier = Modifier.size(32.dp))
+                Icon(Icons.Filled.Call, contentDescription = strings.audioCall, tint = Color.White, modifier = Modifier.size(30.dp))
             }
 
-            // Backspace (long press clears all)
             BackspaceButton(
                 enabled = digits.isNotEmpty(),
                 onTap = onDeleteDigit,
@@ -349,13 +450,6 @@ fun KeypadScreen(
     }
 }
 
-@Composable
-private fun PaddingValuesRow(onWhatsApp: () -> Unit, label: String) {
-    Box(modifier = Modifier.padding(bottom = 6.dp)) {
-        WhatsAppPillButton(label = label, onClick = onWhatsApp)
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DialPadKey(
@@ -366,7 +460,7 @@ private fun DialPadKey(
 ) {
     Box(
         modifier = Modifier
-            .size(74.dp)
+            .size(70.dp)
             .clip(CircleShape)
             .background(CallixCard)
             .border(0.6.dp, CallixSeparator.copy(alpha = 0.55f), CircleShape)
@@ -379,12 +473,14 @@ private fun DialPadKey(
                 text = digit.toString(),
                 style = MaterialTheme.typography.headlineMedium.copy(
                     fontFamily = MonoFontFamily,
-                    fontSize = 28.sp,
+                    fontSize = 27.sp,
                 ),
                 color = CallixTextPrimary,
                 fontWeight = FontWeight.Medium,
             )
-            if (letters.isNotEmpty()) {
+            if (digit == '1') {
+                Icon(Icons.Filled.Voicemail, contentDescription = "Long press for voicemail", tint = CallixTextSecondary, modifier = Modifier.size(12.dp))
+            } else if (letters.isNotEmpty()) {
                 Text(
                     text = letters,
                     style = MaterialTheme.typography.labelSmall,
@@ -405,7 +501,7 @@ private fun BackspaceButton(
 ) {
     Box(
         modifier = Modifier
-            .size(56.dp)
+            .size(54.dp)
             .minimumInteractiveComponentSize()
             .clip(CircleShape)
             .background(if (enabled) CallixCardElevated else Color.Transparent)

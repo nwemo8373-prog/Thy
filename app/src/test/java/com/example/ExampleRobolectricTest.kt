@@ -1,12 +1,19 @@
 package com.example
 
 import android.content.Context
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.core.auth.LocalAuthStore
 import com.example.core.firebase.FirebaseAvailability
 import com.example.data.AiCallSummaryRepository
+import com.example.data.DeviceTelecomHelper
 import com.example.data.LocalCallixRepository
+import com.example.data.cache.CallixRoomDatabase
+import com.example.data.cache.CallixSettingsDataStore
+import com.example.data.cache.SettingsSection
+import com.example.data.cache.toCachedEntity
 import com.example.domain.model.ContactRecord
+import com.example.domain.model.VoicePreset
 import com.example.domain.model.stringsForLanguage
 import com.example.ui.viewmodel.CallixViewModel
 import kotlinx.coroutines.flow.first
@@ -96,7 +103,44 @@ class ExampleRobolectricTest {
     }
 
     @Test
-    fun `viewmodel T9 search caller id and Arabic RTL localization work offline`() = runTest {
+    fun `room cache stores dirty offline contacts and marks them synced`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, CallixRoomDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val dao = db.cacheDao()
+
+        val contact = ContactRecord(id = "c1", displayName = "Tariq", phoneNumber = "+971 55 123 4567")
+        dao.upsertContact(contact.toCachedEntity("u1", dirty = true))
+
+        val dirty = dao.getDirtyContacts("u1")
+        assertEquals(1, dirty.size)
+        assertEquals("Tariq", dirty.first().displayName)
+
+        dao.markContactsSynced("u1", listOf("c1"))
+        assertTrue(dao.getDirtyContacts("u1").isEmpty())
+        db.close()
+    }
+
+    @Test
+    fun `settings datastore updates and resets individual sections to default`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = CallixSettingsDataStore(context)
+
+        store.update { it.copy(accentColorKey = "Cyan Glow", spamSensitivity = "Low") }
+        val updated = store.settingsFlow.first()
+        assertEquals("Cyan Glow", updated.accentColorKey)
+        assertEquals("Low", updated.spamSensitivity)
+
+        store.resetSectionToDefault(SettingsSection.APPEARANCE)
+        val afterReset = store.settingsFlow.first()
+        assertEquals("Electric Blue", afterReset.accentColorKey)
+        // Other section preserved
+        assertEquals("Low", afterReset.spamSensitivity)
+    }
+
+    @Test
+    fun `viewmodel T9 search, country carrier lookup, CSV export, and 9 voice presets work`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val repo = LocalCallixRepository(context, userId = "vm_offline_test")
         repo.ensureInitialSeed("Tester", "tester@callix.local")
@@ -112,6 +156,12 @@ class ExampleRobolectricTest {
         val callerLookup = vm.lookupCallerId("+1 888 555 0194")
         assertNotNull(callerLookup)
         assertTrue((callerLookup?.spamScore ?: 0) >= 90)
+
+        val geo = DeviceTelecomHelper.resolveCountryAndCarrier("+971 50 391 8820")
+        assertTrue(geo.country.contains("UAE"))
+
+        assertEquals(9, VoicePreset.entries.size)
+        assertTrue(vm.buildCallLogsCsv().startsWith("Name,Phone,Direction"))
 
         val arStrings = stringsForLanguage("ar")
         assertTrue(arStrings.isRtl)

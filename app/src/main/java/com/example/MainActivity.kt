@@ -84,6 +84,9 @@ import com.example.core.firebase.signOutUser
 import com.example.data.AiCallSummaryRepository
 import com.example.data.CallixFirestoreRepository
 import com.example.data.LocalCallixRepository
+import com.example.data.cache.CallixRoomDatabase
+import com.example.data.cache.CallixSettingsDataStore
+import com.example.data.cache.ConnectivityMonitor
 import com.example.domain.model.CallixTab
 import com.example.domain.model.UserProfile
 import com.example.domain.model.stringsForLanguage
@@ -113,16 +116,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // STEP 1: Configure Firebase App Check safely (no-op if google-services.json is absent)
         configureAppCheck(this, intent)
 
         enableEdgeToEdge()
         val initialPhone = extractDialOrSmsNumber(intent)
-        val initialTab = if (intent?.getStringExtra("open_tab") == "keypad" || !initialPhone.isNullOrBlank()) {
-            CallixTab.KEYPAD
-        } else {
-            CallixTab.KEYPAD
-        }
+        val initialTab = CallixTab.KEYPAD
 
         setContent {
             CallixTheme {
@@ -240,6 +238,9 @@ private fun CallixAuthenticatedShell(
                 CallixViewModel(
                     repository = repository,
                     aiRepository = AiCallSummaryRepository(app),
+                    cacheDao = CallixRoomDatabase.getInstance(app).cacheDao(),
+                    settingsStore = CallixSettingsDataStore(app),
+                    connectivityMonitor = ConnectivityMonitor(app),
                     currentUserId = uid,
                     userDisplayName = session.displayName,
                     userEmail = session.email,
@@ -263,10 +264,14 @@ private fun CallixAuthenticatedShell(
     val smsThreads by viewModel.smsThreads.collectAsStateWithLifecycle()
     val dialDigits by viewModel.dialpadDigits.collectAsStateWithLifecycle()
     val selectedSim by viewModel.selectedSimSlot.collectAsStateWithLifecycle()
+    val selectedCallVia by viewModel.selectedCallVia.collectAsStateWithLifecycle()
     val activeCall by viewModel.activeCall.collectAsStateWithLifecycle()
     val aiSummaryUiState by viewModel.aiSummaryState.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val lastBackupLabel by viewModel.lastBackupLabel.collectAsStateWithLifecycle()
+    val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val syncStatusLabel by viewModel.syncStatusLabel.collectAsStateWithLifecycle()
     val isLiveMicActive by viewModel.isLiveMicActive.collectAsStateWithLifecycle()
     val micLevel by viewModel.micLevel.collectAsStateWithLifecycle()
 
@@ -281,7 +286,8 @@ private fun CallixAuthenticatedShell(
     val reminders = (remindersState as? FirestoreState.Success)?.data.orEmpty()
     val aiSummaries = (aiSummariesState as? FirestoreState.Success)?.data.orEmpty()
 
-    val strings = remember(profile.languageCode) { stringsForLanguage(profile.languageCode) }
+    val effectiveLang = appSettings.languageCode.ifBlank { profile.languageCode }
+    val strings = remember(effectiveLang) { stringsForLanguage(effectiveLang) }
     val layoutDir = if (strings.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
     var activeTab by remember { mutableStateOf(initialTab) }
@@ -299,236 +305,280 @@ private fun CallixAuthenticatedShell(
     val isExpandedWidth = LocalConfiguration.current.screenWidthDp >= 720
     val isPro = profile.subscriptionTier != "free"
 
-    CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(CallixBlack),
-        ) {
-            Scaffold(
-                containerColor = CallixBlack,
-                contentWindowInsets = WindowInsets.safeDrawing,
-                snackbarHost = {
-                    SnackbarHost(snackbarHostState) { data ->
-                        Snackbar(
-                            snackbarData = data,
-                            containerColor = CallixCard,
-                            contentColor = CallixTextPrimary,
-                            actionColor = ElectricBlue,
-                        )
-                    }
-                },
-                bottomBar = {
-                    if (!isExpandedWidth && !showSettings && !showPaywall) {
-                        CallixBottomBar(
-                            activeTab = activeTab,
-                            strings = strings,
-                            unreadSmsCount = smsThreads.sumOf { it.unreadCount },
-                            onSelectTab = { tab ->
-                                activeTab = tab
-                                if (tab != CallixTab.MESSAGES) activeSmsThreadId = null
-                            },
-                        )
-                    }
-                },
-            ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                ) {
-                    if (isExpandedWidth && !showSettings && !showPaywall) {
-                        CallixNavigationRail(
-                            activeTab = activeTab,
-                            strings = strings,
-                            onSelectTab = { activeTab = it },
-                        )
-                    }
-
-                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                        when (activeTab) {
-                            CallixTab.FAVORITES -> FavoritesScreen(
-                                strings = strings,
-                                favorites = contacts.filter { it.favorite },
-                                reminders = reminders,
-                                selectedSimSlot = selectedSim,
-                                isPro = isPro,
-                                onToggleSim = viewModel::toggleSimSlot,
-                                onOpenSettings = { showSettings = true },
-                                onCallAudio = { c ->
-                                    viewModel.startOutgoingCall(c.displayName, c.phoneNumber, false, c.photoUri)
-                                },
-                                onCallVideo = { c ->
-                                    viewModel.startOutgoingCall(c.displayName, c.phoneNumber, true, c.photoUri)
-                                },
-                                onOpenContact = { activeTab = CallixTab.CONTACTS },
-                                onToggleReminder = viewModel::toggleReminder,
-                                onSimulateIncomingVerified = { viewModel.simulateIncomingCall(spamSample = false) },
-                                onSimulateIncomingSpam = { viewModel.simulateIncomingCall(spamSample = true) },
+    CallixTheme(
+        accentColorKey = appSettings.accentColorKey,
+        fontSizeScale = appSettings.fontSizeScale,
+    ) {
+        CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(CallixBlack),
+            ) {
+                Scaffold(
+                    containerColor = CallixBlack,
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                    snackbarHost = {
+                        SnackbarHost(snackbarHostState) { data ->
+                            Snackbar(
+                                snackbarData = data,
+                                containerColor = CallixCard,
+                                contentColor = CallixTextPrimary,
+                                actionColor = MaterialTheme.colorScheme.primary,
                             )
-
-                            CallixTab.RECENTS -> RecentsScreen(
+                        }
+                    },
+                    bottomBar = {
+                        if (!isExpandedWidth && !showSettings && !showPaywall) {
+                            CallixBottomBar(
+                                activeTab = activeTab,
                                 strings = strings,
-                                callLogs = callLogs,
-                                isPro = isPro,
-                                onOpenSettings = { showSettings = true },
-                                onCallAudio = { entry ->
-                                    viewModel.startOutgoingCall(entry.displayName, entry.phoneNumber, false, entry.photoUri)
-                                },
-                                onCallVideo = { entry ->
-                                    viewModel.startOutgoingCall(entry.displayName, entry.phoneNumber, true, entry.photoUri)
-                                },
-                                onMessageEntry = { entry ->
-                                    viewModel.sendOrCreateSms(entry.displayName, entry.phoneNumber, "")
-                                    activeTab = CallixTab.MESSAGES
-                                },
-                                onDeleteEntry = viewModel::deleteCallLog,
-                                onBlockNumber = viewModel::blockNumber,
-                                onReportSpam = viewModel::submitSpamReport,
-                                onSummarizeCall = { entry ->
-                                    viewModel.generateAiCallSummary(
-                                        contactName = entry.displayName,
-                                        phoneNumber = entry.phoneNumber,
-                                        transcript = entry.transcriptSample.ifBlank {
-                                            "Call with ${entry.displayName} (${entry.phoneNumber}) lasting ${entry.durationSeconds} seconds."
-                                        },
-                                    )
+                                unreadSmsCount = smsThreads.sumOf { it.unreadCount },
+                                onSelectTab = { tab ->
+                                    activeTab = tab
+                                    if (tab != CallixTab.MESSAGES) activeSmsThreadId = null
                                 },
                             )
-
-                            CallixTab.CONTACTS -> ContactsScreen(
+                        }
+                    },
+                ) { innerPadding ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                    ) {
+                        if (isExpandedWidth && !showSettings && !showPaywall) {
+                            CallixNavigationRail(
+                                activeTab = activeTab,
                                 strings = strings,
-                                contacts = contacts,
-                                isPro = isPro,
-                                profileViewsCount = profile.profileViewsCount,
-                                onOpenSettings = { showSettings = true },
-                                onOpenProfileViewers = {
-                                    if (!isPro) showPaywall = true else showSettings = true
-                                },
-                                onSaveContact = viewModel::saveContact,
-                                onToggleFavorite = viewModel::toggleContactFavorite,
-                                onDeleteContact = viewModel::deleteContact,
-                                onCallAudio = { c ->
-                                    viewModel.startOutgoingCall(c.displayName, c.phoneNumber, false, c.photoUri)
-                                },
-                                onCallVideo = { c ->
-                                    viewModel.startOutgoingCall(c.displayName, c.phoneNumber, true, c.photoUri)
-                                },
-                                onMessageContact = { c ->
-                                    val match = smsThreads.firstOrNull {
-                                        it.phoneNumber.filter { ch -> ch.isDigit() } == c.phoneNumber.filter { ch -> ch.isDigit() }
-                                    }
-                                    activeSmsThreadId = match?.id
-                                    activeTab = CallixTab.MESSAGES
-                                },
-                                onScheduleReminder = viewModel::scheduleReminder,
+                                onSelectTab = { activeTab = it },
                             )
+                        }
 
-                            CallixTab.KEYPAD -> KeypadScreen(
-                                strings = strings,
-                                digits = dialDigits,
-                                selectedSimSlot = selectedSim,
-                                t9Matches = viewModel.matchT9Contacts(dialDigits),
-                                callerIdResult = viewModel.lookupCallerId(dialDigits),
-                                onDigitPress = viewModel::appendDialDigit,
-                                onDeleteDigit = viewModel::deleteDialDigit,
-                                onClearDigits = viewModel::clearDialDigits,
-                                onSelectNumber = viewModel::setDialDigits,
-                                onToggleSim = viewModel::toggleSimSlot,
-                                onOpenSettings = { showSettings = true },
-                                onCallAudio = { name, num ->
-                                    viewModel.startOutgoingCall(name, num, false)
-                                },
-                                onCallVideo = { name, num ->
-                                    viewModel.startOutgoingCall(name, num, true)
-                                },
-                                onBlockNumber = viewModel::blockNumber,
-                                onReportSpam = viewModel::submitSpamReport,
-                            )
+                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                            when (activeTab) {
+                                CallixTab.FAVORITES -> FavoritesScreen(
+                                    strings = strings,
+                                    favorites = contacts.filter { it.favorite },
+                                    reminders = reminders,
+                                    selectedSimSlot = selectedSim,
+                                    isPro = isPro,
+                                    onToggleSim = viewModel::toggleSimSlot,
+                                    onOpenSettings = { showSettings = true },
+                                    onCallAudio = { c ->
+                                        viewModel.startOutgoingCall(c.displayName, c.phoneNumber, false, c.photoUri)
+                                    },
+                                    onCallVideo = { c ->
+                                        viewModel.startOutgoingCall(c.displayName, c.phoneNumber, true, c.photoUri)
+                                    },
+                                    onOpenContact = { activeTab = CallixTab.CONTACTS },
+                                    onToggleReminder = viewModel::toggleReminder,
+                                    onSimulateIncomingVerified = { viewModel.simulateIncomingCall(spamSample = false) },
+                                    onSimulateIncomingSpam = { viewModel.simulateIncomingCall(spamSample = true) },
+                                )
 
-                            CallixTab.MESSAGES -> MessagesScreen(
-                                strings = strings,
-                                threads = smsThreads,
-                                activeThreadId = activeSmsThreadId,
-                                isPro = isPro,
-                                onSelectThread = { id ->
-                                    activeSmsThreadId = id
-                                    if (id != null) viewModel.markSmsThreadRead(id)
-                                },
-                                onSendMessage = viewModel::sendOrCreateSms,
-                                onToggleSpam = viewModel::toggleSmsSpam,
-                                onDeleteThread = viewModel::deleteSmsThread,
-                                onBlockNumber = viewModel::blockNumber,
-                                onCallAudio = { name, num ->
-                                    viewModel.startOutgoingCall(name, num, false)
-                                },
-                                onCallVideo = { name, num ->
-                                    viewModel.startOutgoingCall(name, num, true)
-                                },
-                                onOpenSettings = { showSettings = true },
-                            )
+                                CallixTab.RECENTS -> RecentsScreen(
+                                    strings = strings,
+                                    callLogs = callLogs,
+                                    reminders = reminders,
+                                    aiSummaries = aiSummaries,
+                                    appSettings = appSettings,
+                                    isPro = isPro,
+                                    onOpenSettings = { showSettings = true },
+                                    onCallAudio = { entry ->
+                                        viewModel.startOutgoingCall(entry.displayName, entry.phoneNumber, false, entry.photoUri)
+                                    },
+                                    onCallVideo = { entry ->
+                                        viewModel.startOutgoingCall(entry.displayName, entry.phoneNumber, true, entry.photoUri)
+                                    },
+                                    onMessageEntry = { entry ->
+                                        viewModel.sendOrCreateSms(entry.displayName, entry.phoneNumber, "")
+                                        activeTab = CallixTab.MESSAGES
+                                    },
+                                    onDeleteEntry = viewModel::deleteCallLog,
+                                    onBulkDelete = viewModel::bulkDeleteCallLogs,
+                                    onUpdateNote = viewModel::updateCallLogNote,
+                                    onApplyAutoDeleteDays = viewModel::applyAutoDeleteCallLogs,
+                                    onBuildCsv = viewModel::buildCallLogsCsv,
+                                    onBlockNumber = viewModel::blockNumber,
+                                    onReportSpam = viewModel::submitSpamReport,
+                                    onSummarizeCall = { entry ->
+                                        viewModel.generateAiCallSummary(
+                                            contactName = entry.displayName,
+                                            phoneNumber = entry.phoneNumber,
+                                            transcript = entry.transcriptSample.ifBlank {
+                                                "Call with ${entry.displayName} (${entry.phoneNumber}) lasting ${entry.durationSeconds} seconds."
+                                            },
+                                        )
+                                    },
+                                    onToggleReminder = viewModel::toggleReminder,
+                                    onScheduleReminder = viewModel::scheduleReminder,
+                                )
+
+                                CallixTab.CONTACTS -> ContactsScreen(
+                                    strings = strings,
+                                    contacts = contacts,
+                                    isPro = isPro,
+                                    profileViewsCount = profile.profileViewsCount,
+                                    onOpenSettings = { showSettings = true },
+                                    onOpenProfileViewers = {
+                                        if (!isPro) showPaywall = true else showSettings = true
+                                    },
+                                    onSaveContact = viewModel::saveContact,
+                                    onToggleFavorite = viewModel::toggleContactFavorite,
+                                    onDeleteContact = viewModel::deleteContact,
+                                    onCallAudio = { c ->
+                                        viewModel.startOutgoingCall(c.displayName, c.phoneNumber, false, c.photoUri)
+                                    },
+                                    onCallVideo = { c ->
+                                        viewModel.startOutgoingCall(c.displayName, c.phoneNumber, true, c.photoUri)
+                                    },
+                                    onMessageContact = { c ->
+                                        val match = smsThreads.firstOrNull {
+                                            it.phoneNumber.filter { ch -> ch.isDigit() } == c.phoneNumber.filter { ch -> ch.isDigit() }
+                                        }
+                                        activeSmsThreadId = match?.id
+                                        activeTab = CallixTab.MESSAGES
+                                    },
+                                    onScheduleReminder = viewModel::scheduleReminder,
+                                )
+
+                                CallixTab.KEYPAD -> KeypadScreen(
+                                    strings = strings,
+                                    digits = dialDigits,
+                                    selectedSimSlot = selectedSim,
+                                    selectedCallVia = selectedCallVia,
+                                    appSettings = appSettings,
+                                    t9Matches = viewModel.matchT9Contacts(dialDigits),
+                                    callerIdResult = viewModel.lookupCallerId(dialDigits),
+                                    onDigitPress = viewModel::appendDialDigit,
+                                    onDeleteDigit = viewModel::deleteDialDigit,
+                                    onClearDigits = viewModel::clearDialDigits,
+                                    onSelectNumber = viewModel::setDialDigits,
+                                    onToggleSim = viewModel::toggleSimSlot,
+                                    onSelectCallVia = viewModel::selectCallVia,
+                                    onOpenSettings = { showSettings = true },
+                                    onCallAudio = { name, num ->
+                                        viewModel.startOutgoingCall(name, num, false)
+                                    },
+                                    onCallVideo = { name, num ->
+                                        viewModel.startOutgoingCall(name, num, true)
+                                    },
+                                    onBlockNumber = viewModel::blockNumber,
+                                    onReportSpam = viewModel::submitSpamReport,
+                                )
+
+                                CallixTab.MESSAGES -> MessagesScreen(
+                                    strings = strings,
+                                    threads = smsThreads,
+                                    activeThreadId = activeSmsThreadId,
+                                    isPro = isPro,
+                                    onSelectThread = { id ->
+                                        activeSmsThreadId = id
+                                        if (id != null) viewModel.markSmsThreadRead(id)
+                                    },
+                                    onSendMessage = viewModel::sendOrCreateSms,
+                                    onToggleSpam = viewModel::toggleSmsSpam,
+                                    onDeleteThread = viewModel::deleteSmsThread,
+                                    onBlockNumber = viewModel::blockNumber,
+                                    onCallAudio = { name, num ->
+                                        viewModel.startOutgoingCall(name, num, false)
+                                    },
+                                    onCallVideo = { name, num ->
+                                        viewModel.startOutgoingCall(name, num, true)
+                                    },
+                                    onOpenSettings = { showSettings = true },
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            if (showSettings) {
-                SettingsScreen(
-                    strings = strings,
-                    profile = profile,
-                    blockedNumbers = blockedNumbers,
-                    aiSummaries = aiSummaries,
-                    lastBackupLabel = lastBackupLabel,
-                    isCloudBacked = session.isCloudBacked,
-                    onBack = { showSettings = false },
-                    onOpenPaywall = { showPaywall = true },
-                    onUpdateSettings = viewModel::updateSettings,
-                    onBlockNumber = viewModel::blockNumber,
-                    onUnblockNumber = viewModel::unblockNumber,
-                    onTriggerBackup = viewModel::triggerCloudBackup,
-                    onSignOut = {
-                        showSettings = false
-                        onSignOut()
-                    },
+                if (showSettings) {
+                    SettingsScreen(
+                        strings = strings,
+                        profile = profile,
+                        appSettings = appSettings,
+                        contacts = contacts,
+                        blockedNumbers = blockedNumbers,
+                        aiSummaries = aiSummaries,
+                        lastBackupLabel = lastBackupLabel,
+                        syncStatusLabel = syncStatusLabel,
+                        isOnline = isOnline,
+                        isCloudBacked = session.isCloudBacked,
+                        onBack = { showSettings = false },
+                        onOpenPaywall = { showPaywall = true },
+                        onRestorePurchases = viewModel::restorePurchases,
+                        onUpdateSettings = viewModel::updateSettings,
+                        onUpdateAppSettings = viewModel::updateAppSettings,
+                        onResetSection = viewModel::resetSettingsSection,
+                        onBlockNumber = viewModel::blockNumber,
+                        onUnblockNumber = viewModel::unblockNumber,
+                        onTriggerBackup = viewModel::triggerCloudBackup,
+                        onMergeDuplicates = viewModel::mergeDuplicateContacts,
+                        onSignOut = {
+                            showSettings = false
+                            onSignOut()
+                        },
+                    )
+                }
+
+                if (showPaywall) {
+                    PaywallScreen(
+                        strings = strings,
+                        currentTier = profile.subscriptionTier,
+                        onClose = { showPaywall = false },
+                        onSubscribe = viewModel::subscribeToPlan,
+                        onRestorePurchases = viewModel::restorePurchases,
+                    )
+                }
+
+                activeCall?.let { session ->
+                    ActiveCallHost(
+                        session = session,
+                        strings = strings,
+                        appSettings = appSettings,
+                        isLiveMicActive = isLiveMicActive,
+                        micLevel = micLevel,
+                        onAccept = viewModel::acceptIncomingCall,
+                        onDecline = viewModel::declineIncomingCall,
+                        onBlockAndReport = viewModel::blockAndReportActiveIncoming,
+                        onEndCall = viewModel::endActiveCall,
+                        onToggleMute = viewModel::toggleMute,
+                        onToggleSpeaker = viewModel::toggleSpeaker,
+                        onSelectAudioOutput = viewModel::selectAudioOutput,
+                        onToggleHold = viewModel::toggleHold,
+                        onAddAndMergeCall = viewModel::addAndMergeCall,
+                        onUpdateNotes = viewModel::updateActiveCallNotes,
+                        onSaveNotesToContact = viewModel::saveActiveCallNotesToContact,
+                        onToggleCameraFacing = viewModel::toggleCameraFacing,
+                        onToggleCameraMute = viewModel::toggleCameraMute,
+                        onToggleVideoMode = viewModel::toggleVideoMode,
+                        onCycleVideoQuality = viewModel::cycleVideoQuality,
+                        onToggleBeautyFilter = viewModel::toggleBeautyFilter,
+                        onToggleBackgroundBlur = viewModel::toggleBackgroundBlur,
+                        onToggleLowLightBoost = viewModel::toggleLowLightBoost,
+                        onToggleNoiseCancellation = viewModel::toggleNoiseCancellation,
+                        onToggleScreenShare = viewModel::toggleScreenShare,
+                        onToggleRaiseHand = viewModel::toggleRaiseHand,
+                        onTogglePoorNetworkMode = viewModel::togglePoorNetworkMode,
+                        onAddGroupParticipant = viewModel::addGroupParticipant,
+                        onTogglePip = viewModel::togglePipMode,
+                        onToggleRecording = viewModel::toggleCallRecording,
+                        onSelectVoicePreset = viewModel::selectVoicePreset,
+                        onUpdateVoiceSliders = viewModel::updateVoiceSliders,
+                        onToggleEarphonePreview = viewModel::toggleEarphonePreview,
+                        onSaveCustomVoicePreset = viewModel::saveCustomVoicePreset,
+                        onApplyCustomVoicePreset = viewModel::applyCustomVoicePreset,
+                        onToggleLiveMicPreview = viewModel::toggleLiveMicVoicePreview,
+                    )
+                }
+
+                AiSummaryModalDialog(
+                    state = aiSummaryUiState,
+                    onDismiss = viewModel::dismissAiSummary,
                 )
             }
-
-            if (showPaywall) {
-                PaywallScreen(
-                    strings = strings,
-                    currentTier = profile.subscriptionTier,
-                    onClose = { showPaywall = false },
-                    onSubscribe = viewModel::subscribeToPlan,
-                    onRestorePurchases = viewModel::restorePurchases,
-                )
-            }
-
-            activeCall?.let { session ->
-                ActiveCallHost(
-                    session = session,
-                    strings = strings,
-                    isLiveMicActive = isLiveMicActive,
-                    micLevel = micLevel,
-                    onAccept = viewModel::acceptIncomingCall,
-                    onDecline = viewModel::declineIncomingCall,
-                    onEndCall = viewModel::endActiveCall,
-                    onToggleMute = viewModel::toggleMute,
-                    onToggleSpeaker = viewModel::toggleSpeaker,
-                    onToggleCameraFacing = viewModel::toggleCameraFacing,
-                    onToggleVideoMode = viewModel::toggleVideoMode,
-                    onToggleScreenShare = viewModel::toggleScreenShare,
-                    onTogglePip = viewModel::togglePipMode,
-                    onToggleRecording = viewModel::toggleCallRecording,
-                    onSelectVoicePreset = viewModel::selectVoicePreset,
-                    onUpdatePitch = viewModel::updatePitchSlider,
-                    onToggleLiveMicPreview = viewModel::toggleLiveMicVoicePreview,
-                )
-            }
-
-            AiSummaryModalDialog(
-                state = aiSummaryUiState,
-                onDismiss = viewModel::dismissAiSummary,
-            )
         }
     }
 }
@@ -616,7 +666,7 @@ private fun TabItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tint = if (selected) ElectricBlue else CallixTextSecondary
+    val tint = if (selected) MaterialTheme.colorScheme.primary else CallixTextSecondary
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -639,7 +689,7 @@ private fun TabItem(
                         .align(Alignment.TopEnd)
                         .size(8.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(ElectricBlue),
+                        .background(MaterialTheme.colorScheme.primary),
                 )
             }
         }
@@ -679,9 +729,9 @@ private fun CallixNavigationRail(
                 icon = { Icon(icon, contentDescription = label) },
                 label = { Text(label, maxLines = 1) },
                 colors = NavigationRailItemDefaults.colors(
-                    selectedIconColor = ElectricBlue,
-                    selectedTextColor = ElectricBlue,
-                    indicatorColor = ElectricBlue.copy(alpha = 0.16f),
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                     unselectedIconColor = CallixTextSecondary,
                     unselectedTextColor = CallixTextSecondary,
                 ),

@@ -6,8 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,36 +20,29 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.Message
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,17 +53,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.example.data.DeviceTelecomHelper
-import com.example.data.MockSeedData
+import com.example.data.cache.CallixAppSettings
+import com.example.data.cache.SettingsSection
 import com.example.domain.model.AiCallSummary
 import com.example.domain.model.BlockedNumber
 import com.example.domain.model.CallixLocalizedStrings
+import com.example.domain.model.ContactRecord
 import com.example.domain.model.UserProfile
 import com.example.ui.components.ContactAvatar
 import com.example.ui.components.IosGroupDivider
@@ -85,7 +75,6 @@ import com.example.ui.theme.CallixCardElevated
 import com.example.ui.theme.CallixGreen
 import com.example.ui.theme.CallixPurple
 import com.example.ui.theme.CallixRed
-import com.example.ui.theme.CallixSeparator
 import com.example.ui.theme.CallixTextPrimary
 import com.example.ui.theme.CallixTextSecondary
 import com.example.ui.theme.CyanGlow
@@ -96,37 +85,133 @@ import com.example.ui.theme.ElectricBlueSoft
 fun SettingsScreen(
     strings: CallixLocalizedStrings,
     profile: UserProfile,
+    appSettings: CallixAppSettings,
+    contacts: List<ContactRecord>,
     blockedNumbers: List<BlockedNumber>,
     aiSummaries: List<AiCallSummary>,
     lastBackupLabel: String,
+    syncStatusLabel: String,
+    isOnline: Boolean,
     isCloudBacked: Boolean = true,
     onBack: () -> Unit,
     onOpenPaywall: () -> Unit,
+    onRestorePurchases: () -> Unit,
     onUpdateSettings: (Map<String, Any>) -> Unit,
+    onUpdateAppSettings: ((CallixAppSettings) -> CallixAppSettings) -> Unit,
+    onResetSection: (SettingsSection) -> Unit,
     onBlockNumber: (phone: String, label: String, reason: String) -> Unit,
     onUnblockNumber: (String) -> Unit,
     onTriggerBackup: () -> Unit,
+    onMergeDuplicates: () -> Unit,
     onSignOut: () -> Unit,
 ) {
+    var activeSection by remember { mutableStateOf<SettingsSection?>(null) }
+
+    activeSection?.let { section ->
+        when (section) {
+            SettingsSection.PROFILE_ACCOUNT -> SettingsProfileAccountPage(
+                profile = profile,
+                settings = appSettings,
+                onBack = { activeSection = null },
+                onUpdateSettings = onUpdateSettings,
+                onUpdateAppSettings = onUpdateAppSettings,
+                onResetSection = onResetSection,
+                onSignOut = onSignOut,
+            )
+            SettingsSection.SUBSCRIPTION -> SettingsSubscriptionPage(
+                profile = profile,
+                settings = appSettings,
+                onBack = { activeSection = null },
+                onOpenPaywall = onOpenPaywall,
+                onRestorePurchases = onRestorePurchases,
+                onUpdateAppSettings = onUpdateAppSettings,
+                onResetSection = onResetSection,
+            )
+            SettingsSection.CALLS -> SettingsCallsPage(
+                settings = appSettings,
+                onBack = { activeSection = null },
+                onUpdateAppSettings = onUpdateAppSettings,
+                onResetSection = onResetSection,
+            )
+            SettingsSection.RINGTONES_SOUNDS -> SettingsRingtonesSoundsPage(
+                settings = appSettings,
+                onBack = { activeSection = null },
+                onUpdateAppSettings = onUpdateAppSettings,
+                onResetSection = onResetSection,
+            )
+            SettingsSection.CALLER_ID_SPAM -> SettingsCallerIdSpamPage(
+                settings = appSettings,
+                onBack = { activeSection = null },
+                onUpdateSettings = onUpdateSettings,
+                onUpdateAppSettings = onUpdateAppSettings,
+                onResetSection = onResetSection,
+            )
+            SettingsSection.BLOCKED -> SettingsBlockedPage(
+                settings = appSettings,
+                blockedNumbers = blockedNumbers,
+                onBack = { activeSection = null },
+                onBlockNumber = onBlockNumber,
+                onUnblockNumber = onUnblockNumber,
+                onUpdateAppSettings = onUpdateAppSettings,
+                onResetSection = onResetSection,
+            )
+            SettingsSection.MESSAGES -> SettingsMessagesPage(
+                settings = appSettings,
+                onBack = { activeSection = null },
+                onUpdateAppSettings = onUpdateAppSettings,
+                onResetSection = onResetSection,
+            )
+            SettingsSection.VIDEO_VOICE -> SettingsVideoVoicePage(
+                settings = appSettings,
+                onBack = { activeSection = null },
+                onUpdateAppSettings = onUpdateAppSettings,
+                onResetSection = onResetSection,
+            )
+            SettingsSection.CONTACTS -> SettingsContactsPage(
+                settings = appSettings,
+                contacts = contacts,
+                onBack = { activeSection = null },
+                onMergeDuplicates = onMergeDuplicates,
+                onUpdateAppSettings = onUpdateAppSettings,
+                onResetSection = onResetSection,
+            )
+            SettingsSection.SHARE_WHATSAPP -> SettingsWhatsAppPage(
+                settings = appSettings,
+                onBack = { activeSection = null },
+                onUpdateAppSettings = onUpdateAppSettings,
+                onResetSection = onResetSection,
+            )
+            SettingsSection.PRIVACY_SECURITY -> SettingsPrivacySecurityPage(
+                settings = appSettings,
+                onBack = { activeSection = null },
+                onUpdateAppSettings = onUpdateAppSettings,
+                onResetSection = onResetSection,
+            )
+            SettingsSection.APPEARANCE -> SettingsAppearancePage(
+                settings = appSettings,
+                onBack = { activeSection = null },
+                onUpdateSettings = onUpdateSettings,
+                onUpdateAppSettings = onUpdateAppSettings,
+                onResetSection = onResetSection,
+            )
+            SettingsSection.BACKUP_RESTORE -> SettingsBackupRestorePage(
+                settings = appSettings,
+                lastBackupLabel = lastBackupLabel,
+                isOnline = isOnline,
+                onBack = { activeSection = null },
+                onTriggerBackup = onTriggerBackup,
+                onUpdateAppSettings = onUpdateAppSettings,
+                onResetSection = onResetSection,
+            )
+            SettingsSection.ABOUT_HELP -> SettingsAboutHelpPage(
+                onBack = { activeSection = null },
+                onResetSection = onResetSection,
+            )
+        }
+        return
+    }
+
     BackHandler(onBack = onBack)
-    val context = LocalContext.current
-
-    var showBlockManager by remember { mutableStateOf(false) }
-    var showProfileViewers by remember { mutableStateOf(false) }
-    var showPermissionsSheet by remember { mutableStateOf(false) }
-    var showAiHistory by remember { mutableStateOf(false) }
-    var showAboutDialog by remember { mutableStateOf(false) }
-
-    var isDefaultDialer by remember { mutableStateOf(DeviceTelecomHelper.isDefaultDialer(context)) }
-    var isDefaultSms by remember { mutableStateOf(DeviceTelecomHelper.isDefaultSmsApp(context)) }
-
-    val roleLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-        onResult = {
-            isDefaultDialer = DeviceTelecomHelper.isDefaultDialer(context)
-            isDefaultSms = DeviceTelecomHelper.isDefaultSmsApp(context)
-        },
-    )
 
     Column(
         modifier = Modifier
@@ -134,7 +219,6 @@ fun SettingsScreen(
             .background(CallixBlack)
             .safeDrawingPadding(),
     ) {
-        // Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -144,21 +228,23 @@ fun SettingsScreen(
             IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = ElectricBlue)
             }
-            Text(
-                text = strings.settingsTitle,
-                style = MaterialTheme.typography.headlineMedium,
-                color = CallixTextPrimary,
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(strings.settingsTitle, style = MaterialTheme.typography.headlineMedium, color = CallixTextPrimary)
+                Text(
+                    text = if (isOnline && isCloudBacked) syncStatusLabel else "Offline · Room Cached",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isOnline) CallixGreen else CallixAmber,
+                )
+            }
         }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 1. Account & Profile + Who Viewed My Profile
+            // Profile Card Header
             item {
-                SectionLabel("Account & Profile")
                 IosGroupedCard {
                     Row(
                         modifier = Modifier
@@ -166,294 +252,150 @@ fun SettingsScreen(
                             .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ContactAvatar(name = profile.displayName, size = 54.dp)
+                        ContactAvatar(name = profile.displayName, photoUri = appSettings.profilePhotoUri, size = 56.dp)
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(profile.displayName, style = MaterialTheme.typography.titleLarge, color = CallixTextPrimary)
                             Text(profile.email.ifBlank { profile.phoneNumber }, style = MaterialTheme.typography.bodyMedium, color = CallixTextSecondary)
-                            Text(
-                                text = if (isCloudBacked) "${profile.phoneNumber} · Cloud Sync" else "${profile.phoneNumber} · Offline Local",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isCloudBacked) ElectricBlue else CallixAmber,
-                            )
+                            Text("${aiSummaries.size} AI summaries · ${contacts.size} cached contacts", style = MaterialTheme.typography.labelSmall, color = ElectricBlue)
                         }
                     }
                     IosGroupDivider()
                     IosSettingsRow(
-                        icon = Icons.Filled.Visibility,
-                        iconTint = CallixPurple,
-                        title = strings.whoViewedProfile,
-                        subtitle = "${profile.profileViewsCount} profile lookups this week",
-                        badge = if (profile.subscriptionTier == "free") "PRO" else null,
-                        onClick = { showProfileViewers = true },
+                        icon = Icons.Filled.Person,
+                        iconTint = ElectricBlue,
+                        title = "1. Profile & Account",
+                        subtitle = "Photo, display name, how others see me, data export",
+                        onClick = { activeSection = SettingsSection.PROFILE_ACCOUNT },
                     )
-                }
-            }
-
-            // 2. Subscription
-            item {
-                SectionLabel("Subscription")
-                IosGroupedCard {
-                    val planName = when (profile.subscriptionTier) {
-                        "yearly" -> "Callix Pro Yearly"
-                        "monthly" -> "Callix Pro Monthly"
-                        else -> "Free Plan"
-                    }
+                    IosGroupDivider()
                     IosSettingsRow(
                         icon = Icons.Filled.Star,
                         iconTint = CallixAmber,
-                        title = strings.upgradeToPro,
-                        subtitle = "Active: $planName",
-                        badge = if (profile.subscriptionTier == "free") "42% OFF" else "ACTIVE",
-                        onClick = onOpenPaywall,
+                        title = "2. Subscription",
+                        subtitle = "Plan: ${profile.subscriptionTier.uppercase()} · Restore & referrals",
+                        badge = if (profile.subscriptionTier == "free") "PRO" else "ACTIVE",
+                        onClick = { activeSection = SettingsSection.SUBSCRIPTION },
                     )
                 }
             }
 
-            // 3. Ringtones & Sounds
+            // Calling & Protection
             item {
-                SectionLabel("Ringtones & Sounds")
+                SectionLabel("Calling & Protection")
                 IosGroupedCard {
+                    IosSettingsRow(
+                        icon = Icons.Filled.Call,
+                        iconTint = CallixGreen,
+                        title = "3. Calls",
+                        subtitle = "SIM ${appSettings.defaultSimSlot}, forwarding, recording & quick replies",
+                        onClick = { activeSection = SettingsSection.CALLS },
+                    )
+                    IosGroupDivider()
                     IosSettingsRow(
                         icon = Icons.Filled.MusicNote,
                         iconTint = ElectricBlue,
-                        title = "Default Ringtone",
-                        subtitle = "Callix Pulse · Tap to preview",
-                        onClick = { DeviceTelecomHelper.previewRingtone(context) },
-                    )
-                    IosGroupDivider()
-                    IosSettingsRow(
-                        icon = Icons.Filled.PhoneAndroid,
-                        iconTint = CallixPurple,
-                        title = "Haptic Vibration Pattern",
-                        subtitle = "Heartbeat · Tap to test vibration",
-                        onClick = { DeviceTelecomHelper.previewVibrationPattern(context, "Heartbeat") },
-                    )
-                }
-            }
-
-            // 4. Blocking & Spam + 5. Caller ID
-            item {
-                SectionLabel("Blocking, Spam & Caller ID")
-                IosGroupedCard {
-                    IosSettingsRow(
-                        icon = Icons.Filled.Block,
-                        iconTint = CallixRed,
-                        title = "Blocked Numbers",
-                        subtitle = "${blockedNumbers.size} blocked numbers",
-                        onClick = { showBlockManager = true },
-                    )
-                    IosGroupDivider()
-                    SettingsSwitchRow(
-                        title = "Block Unknown Callers",
-                        subtitle = "Auto-reject hidden or private numbers",
-                        checked = profile.blockUnknownCallers,
-                        onCheckedChange = { onUpdateSettings(mapOf("blockUnknownCallers" to it)) },
-                    )
-                    IosGroupDivider()
-                    SettingsSwitchRow(
-                        title = "Silence Suspected Spam",
-                        subtitle = "Suppress high-risk robocalls silently",
-                        checked = profile.silenceSpam,
-                        onCheckedChange = { onUpdateSettings(mapOf("silenceSpam" to it)) },
-                    )
-                    IosGroupDivider()
-                    SettingsSwitchRow(
-                        title = "Live Caller ID Shield",
-                        subtitle = "Identify callers before you answer",
-                        checked = profile.callerIdEnabled,
-                        onCheckedChange = { onUpdateSettings(mapOf("callerIdEnabled" to it)) },
+                        title = "4. Ringtones & Sounds",
+                        subtitle = "${appSettings.globalRingtone} · ${appSettings.globalVibrationPattern}",
+                        onClick = { activeSection = SettingsSection.RINGTONES_SOUNDS },
                     )
                     IosGroupDivider()
                     IosSettingsRow(
                         icon = Icons.Filled.Shield,
-                        iconTint = if (isDefaultDialer) CallixGreen else ElectricBlue,
-                        title = "Default Phone Dialer App",
-                        subtitle = if (isDefaultDialer) "Callix is your default dialer" else "Tap to register via RoleManager",
-                        badge = if (isDefaultDialer) "DEFAULT" else "SET",
-                        onClick = {
-                            DeviceTelecomHelper.createDefaultDialerIntent(context)?.let { roleLauncher.launch(it) }
-                        },
+                        iconTint = CallixGreen,
+                        title = "5. Caller ID & Spam",
+                        subtitle = "Sensitivity: ${appSettings.spamSensitivity} · Auto-block spam",
+                        onClick = { activeSection = SettingsSection.CALLER_ID_SPAM },
+                    )
+                    IosGroupDivider()
+                    IosSettingsRow(
+                        icon = Icons.Filled.Block,
+                        iconTint = CallixRed,
+                        title = "6. Blocked & Do Not Disturb",
+                        subtitle = "${blockedNumbers.size} blocked · ${appSettings.whitelistNumbers.size} VIPs",
+                        onClick = { activeSection = SettingsSection.BLOCKED },
                     )
                 }
             }
 
-            // 6. Messages
+            // Messaging, Media & Contacts
             item {
-                SectionLabel("Messages")
+                SectionLabel("Messaging, Video & Contacts")
                 IosGroupedCard {
                     IosSettingsRow(
                         icon = Icons.AutoMirrored.Filled.Message,
-                        iconTint = if (isDefaultSms) CallixGreen else ElectricBlue,
-                        title = "Default SMS Messaging App",
-                        subtitle = if (isDefaultSms) "Callix handles SMS & spam filtering" else "Tap to register as Default SMS",
-                        badge = if (isDefaultSms) "DEFAULT" else "SET",
-                        onClick = {
-                            DeviceTelecomHelper.createDefaultSmsIntent(context)?.let { roleLauncher.launch(it) }
-                        },
-                    )
-                }
-            }
-
-            // 7. Video & Voice
-            item {
-                SectionLabel("Video & Voice")
-                IosGroupedCard {
-                    SettingsSwitchRow(
-                        title = "Call Recording Legal Consent",
-                        subtitle = "Show recording indicator when legally allowed",
-                        checked = profile.callRecordingConsent,
-                        onCheckedChange = { onUpdateSettings(mapOf("callRecordingConsent" to it)) },
+                        iconTint = ElectricBlue,
+                        title = "7. Messages",
+                        subtitle = "Default SMS role, spam filter & auto-delete OTP",
+                        onClick = { activeSection = SettingsSection.MESSAGES },
                     )
                     IosGroupDivider()
                     IosSettingsRow(
                         icon = Icons.Filled.GraphicEq,
                         iconTint = CallixPurple,
-                        title = "Live Voice Changer Engine",
-                        subtitle = "7 DSP presets + real-time pitch slider",
-                        onClick = { showPermissionsSheet = true },
+                        title = "8. Video & Voice",
+                        subtitle = "${appSettings.videoQuality} · 9 DSP Voice FX presets",
+                        onClick = { activeSection = SettingsSection.VIDEO_VOICE },
+                    )
+                    IosGroupDivider()
+                    IosSettingsRow(
+                        icon = Icons.Filled.Contacts,
+                        iconTint = CyanGlow,
+                        title = "9. Contacts",
+                        subtitle = "vCard export, merge duplicates & sort (${appSettings.contactSortOrder})",
+                        onClick = { activeSection = SettingsSection.CONTACTS },
+                    )
+                    IosGroupDivider()
+                    IosSettingsRow(
+                        icon = Icons.AutoMirrored.Filled.Chat,
+                        iconTint = CallixGreen,
+                        title = "10. Share to WhatsApp",
+                        subtitle = "${appSettings.whatsAppType} · Auto country code",
+                        onClick = { activeSection = SettingsSection.SHARE_WHATSAPP },
                     )
                 }
             }
 
-            // 8. Privacy & Permissions
+            // Privacy, Appearance & System
             item {
-                SectionLabel("Privacy & Permissions")
+                SectionLabel("Privacy, Appearance & Data")
                 IosGroupedCard {
                     IosSettingsRow(
                         icon = Icons.Filled.Lock,
-                        iconTint = CallixGreen,
-                        title = "Permissions & Data Privacy",
-                        subtitle = "Grant Phone, Contacts, Camera & Mic only when needed",
-                        onClick = { showPermissionsSheet = true },
-                    )
-                }
-            }
-
-            // 9. Backup & AI Call Summaries
-            item {
-                SectionLabel("Backup & AI History")
-                IosGroupedCard {
-                    IosSettingsRow(
-                        icon = Icons.Filled.CloudDone,
-                        iconTint = ElectricBlue,
-                        title = "Cloud Backup & Restore",
-                        subtitle = lastBackupLabel,
-                        onClick = onTriggerBackup,
+                        iconTint = CallixAmber,
+                        title = "11. Privacy & Security",
+                        subtitle = "App lock (${appSettings.appLockMethod}), hide previews & cache",
+                        onClick = { activeSection = SettingsSection.PRIVACY_SECURITY },
                     )
                     IosGroupDivider()
-                    IosSettingsRow(
-                        icon = Icons.Filled.AutoAwesome,
-                        iconTint = CallixPurple,
-                        title = strings.aiSummaryTitle,
-                        subtitle = "${aiSummaries.size} saved call summaries",
-                        onClick = { showAiHistory = true },
-                    )
-                }
-            }
-
-            // 10. Appearance & 11. Language (Arabic / English RTL)
-            item {
-                SectionLabel("Appearance & Language")
-                IosGroupedCard {
                     IosSettingsRow(
                         icon = Icons.Filled.Palette,
                         iconTint = CyanGlow,
-                        title = "Appearance",
-                        subtitle = "OLED Pure Black (#000) · Electric Blue (#0A84FF)",
-                        onClick = {},
+                        title = "12. Appearance & Language",
+                        subtitle = "${appSettings.accentColorKey} · ${appSettings.callScreenTheme} · ${if (appSettings.languageCode == "ar") "العربية RTL" else "English"}",
+                        onClick = { activeSection = SettingsSection.APPEARANCE },
                     )
                     IosGroupDivider()
                     IosSettingsRow(
-                        icon = Icons.Filled.Language,
+                        icon = Icons.Filled.CloudDone,
                         iconTint = ElectricBlue,
-                        title = "Language / اللغة",
-                        subtitle = if (profile.languageCode == "ar") "العربية (RTL مفعل)" else "English (LTR)",
-                        badge = if (profile.languageCode == "ar") "AR" else "EN",
-                        onClick = {
-                            val nextLang = if (profile.languageCode == "ar") "en" else "ar"
-                            onUpdateSettings(mapOf("languageCode" to nextLang))
-                        },
+                        title = "13. Backup & Restore",
+                        subtitle = "${appSettings.autoBackupFrequency} · $lastBackupLabel",
+                        onClick = { activeSection = SettingsSection.BACKUP_RESTORE },
                     )
-                }
-            }
-
-            // 12. About & Sign Out
-            item {
-                SectionLabel("About")
-                IosGroupedCard {
+                    IosGroupDivider()
                     IosSettingsRow(
                         icon = Icons.Filled.Info,
                         iconTint = CallixTextSecondary,
-                        title = "About Callix",
-                        subtitle = "Version 1.0 · Call. Video. Protect.",
-                        onClick = { showAboutDialog = true },
-                    )
-                    IosGroupDivider()
-                    IosSettingsRow(
-                        icon = Icons.AutoMirrored.Filled.Logout,
-                        iconTint = CallixRed,
-                        title = strings.signOut,
-                        subtitle = "Disconnect Google account from this device",
-                        onClick = onSignOut,
+                        title = "14. About & Help",
+                        subtitle = "Version 2.0 · Terms, privacy policy & support",
+                        onClick = { activeSection = SettingsSection.ABOUT_HELP },
                     )
                 }
             }
 
             item { Spacer(Modifier.height(28.dp)) }
         }
-    }
-
-    if (showBlockManager) {
-        BlockedNumbersDialog(
-            blockedNumbers = blockedNumbers,
-            onDismiss = { showBlockManager = false },
-            onAddBlock = { phone, label ->
-                onBlockNumber(phone, label, "Manually blocked")
-            },
-            onUnblock = onUnblockNumber,
-        )
-    }
-
-    if (showProfileViewers) {
-        ProfileViewersDialog(
-            isPro = profile.subscriptionTier != "free",
-            onDismiss = { showProfileViewers = false },
-            onUpgrade = {
-                showProfileViewers = false
-                onOpenPaywall()
-            },
-        )
-    }
-
-    if (showPermissionsSheet) {
-        PermissionsExplainerDialog(onDismiss = { showPermissionsSheet = false })
-    }
-
-    if (showAiHistory) {
-        AiSummariesHistoryDialog(
-            summaries = aiSummaries,
-            onDismiss = { showAiHistory = false },
-        )
-    }
-
-    if (showAboutDialog) {
-        AlertDialog(
-            onDismissRequest = { showAboutDialog = false },
-            containerColor = CallixCard,
-            title = { Text("About Callix", color = CallixTextPrimary) },
-            text = {
-                Text(
-                    "Callix v1.0\n\nFull dialer & SMS replacement with Caller ID Shield, in-app HD video calling, real-time voice changer, cloud backup, and AI call summaries.",
-                    color = CallixTextSecondary,
-                )
-            },
-            confirmButton = {
-                Button(onClick = { showAboutDialog = false }, colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)) {
-                    Text("Close")
-                }
-            },
-        )
     }
 }
 
@@ -468,173 +410,7 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun SettingsSwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = CallixTextPrimary, fontWeight = FontWeight.Medium)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = CallixTextSecondary)
-        }
-        Spacer(Modifier.width(10.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = ElectricBlue,
-            ),
-        )
-    }
-}
-
-@Composable
-private fun BlockedNumbersDialog(
-    blockedNumbers: List<BlockedNumber>,
-    onDismiss: () -> Unit,
-    onAddBlock: (phone: String, label: String) -> Unit,
-    onUnblock: (String) -> Unit,
-) {
-    var phone by remember { mutableStateOf("") }
-    var label by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = CallixCard,
-        title = { Text("Block List (${blockedNumbers.size})", color = CallixTextPrimary) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = { phone = it },
-                    label = { Text("Phone number to block") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = label,
-                    onValueChange = { label = it },
-                    label = { Text("Label (optional)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = {
-                        if (phone.isNotBlank()) {
-                            onAddBlock(phone.trim(), label.ifBlank { "Blocked" })
-                            phone = ""
-                            label = ""
-                        }
-                    },
-                    enabled = phone.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = CallixRed),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Add to Block List")
-                }
-
-                LazyColumn(modifier = Modifier.height(180.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(blockedNumbers, key = { it.id }) { item ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(CallixCardElevated)
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(item.phoneNumber, style = MaterialTheme.typography.labelLarge, color = CallixTextPrimary)
-                                if (item.label.isNotBlank()) {
-                                    Text(item.label, style = MaterialTheme.typography.labelSmall, color = CallixTextSecondary)
-                                }
-                            }
-                            IconButton(onClick = { onUnblock(item.id) }) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Unblock", tint = CallixRed, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Done", color = ElectricBlue)
-            }
-        },
-    )
-}
-
-@Composable
-private fun ProfileViewersDialog(
-    isPro: Boolean,
-    onDismiss: () -> Unit,
-    onUpgrade: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = CallixCard,
-        title = { Text("Who Viewed My Profile", color = CallixTextPrimary) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                MockSeedData.profileVisitors.forEach { visitor ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(CallixCardElevated)
-                            .padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ContactAvatar(name = if (isPro) visitor.viewerName else "?", size = 36.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isPro) visitor.viewerName else "Callix Member (Unlock Pro)",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = CallixTextPrimary,
-                            )
-                            Text(
-                                text = "${visitor.location} · ${visitor.tagHint}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CallixTextSecondary,
-                            )
-                        }
-                        Text(visitor.timeAgo, style = MaterialTheme.typography.labelSmall, color = ElectricBlue)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            if (!isPro) {
-                Button(onClick = onUpgrade, colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)) {
-                    Text("Unlock with Pro")
-                }
-            } else {
-                Button(onClick = onDismiss, colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)) {
-                    Text("Done")
-                }
-            }
-        },
-        dismissButton = {
-            if (!isPro) {
-                TextButton(onClick = onDismiss) { Text("Close", color = CallixTextSecondary) }
-            }
-        },
-    )
-}
-
-@Composable
-private fun PermissionsExplainerDialog(onDismiss: () -> Unit) {
+fun PermissionsExplainerDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val perms = listOf(
         Triple(Manifest.permission.CALL_PHONE, "Phone Calls", "Place calls directly from Callix dialer."),
@@ -701,51 +477,6 @@ private fun PermissionsExplainerDialog(onDismiss: () -> Unit) {
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Close", color = CallixTextSecondary) }
-        },
-    )
-}
-
-@Composable
-private fun AiSummariesHistoryDialog(
-    summaries: List<AiCallSummary>,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = CallixCard,
-        title = { Text("Saved AI Call Summaries", color = CallixTextPrimary) },
-        text = {
-            if (summaries.isEmpty()) {
-                Text(
-                    "No AI call summaries saved yet. Tap any recent call or end an active call with 'End + AI' to generate one.",
-                    color = CallixTextSecondary,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            } else {
-                LazyColumn(modifier = Modifier.height(260.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(summaries, key = { it.id }) { s ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(CallixCardElevated)
-                                .padding(12.dp),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(s.contactName, style = MaterialTheme.typography.labelLarge, color = CallixTextPrimary, modifier = Modifier.weight(1f))
-                                Text(s.sentiment, style = MaterialTheme.typography.labelSmall, color = CallixPurple)
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text(s.summaryText, style = MaterialTheme.typography.bodyMedium, color = CallixTextSecondary)
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(onClick = onDismiss, colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue)) {
-                Text("Done")
-            }
         },
     )
 }

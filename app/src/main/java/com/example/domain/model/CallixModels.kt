@@ -106,6 +106,20 @@ enum class CallDirection {
     SPAM_BLOCKED,
 }
 
+enum class CallViaOption(val labelEn: String, val labelAr: String) {
+    SIM_1("SIM 1", "شريحة 1"),
+    SIM_2("SIM 2", "شريحة 2"),
+    CALLIX_INTERNET("Callix HD", "مكالمة Callix"),
+    WHATSAPP("WhatsApp", "واتساب"),
+}
+
+enum class AudioOutputRoute(val label: String) {
+    EARPIECE("Phone Earpiece"),
+    SPEAKER("Speakerphone"),
+    BLUETOOTH("Bluetooth"),
+    HEADSET("Wired Headset"),
+}
+
 data class CallLogEntry(
     val id: String,
     val displayName: String,
@@ -119,6 +133,13 @@ data class CallLogEntry(
     val communityReports: Int = 0,
     val photoUri: String = "",
     val transcriptSample: String = "",
+    val notes: String = "",
+    val recorded: Boolean = false,
+    val callQuality: String = "HD · 18ms",
+    val countryLabel: String = "United States",
+    val carrierLabel: String = "Callix 5G",
+    val callVia: String = "SIM 1",
+    val createdAtMillis: Long = System.currentTimeMillis(),
 )
 
 data class SmsMessage(
@@ -148,6 +169,8 @@ data class CallerIdLookupResult(
     val category: String,
     val verifiedBusiness: Boolean,
     val savedByOthersTags: List<String>,
+    val country: String = "International",
+    val carrier: String = "Mobile Carrier",
 )
 
 enum class VoicePreset(
@@ -155,16 +178,22 @@ enum class VoicePreset(
     val titleEn: String,
     val titleAr: String,
     val pitchFactor: Float,
-    val echoAmount: Float,
+    val speedFactor: Float,
+    val reverbAmount: Float,
+    val formantFactor: Float,
     val robotize: Boolean = false,
+    val radioFilter: Boolean = false,
+    val alienMod: Boolean = false,
 ) {
-    NORMAL("normal", "Natural", "طبيعي", 1.0f, 0f, false),
-    DEEP("deep", "Deep", "عميق", 0.72f, 0.1f, false),
-    KID("kid", "Kid", "طفل", 1.48f, 0f, false),
-    ROBOT("robot", "Robot", "روبوت", 0.92f, 0.2f, true),
-    WOMAN("woman", "Woman", "امرأة", 1.28f, 0f, false),
-    MAN("man", "Man", "رجل", 0.82f, 0f, false),
-    ECHO("echo", "Echo", "صدى", 1.0f, 0.65f, false),
+    NORMAL("normal", "Original", "الأصلي", 1.0f, 1.0f, 0f, 1.0f),
+    DEEP("deep", "Deep Man", "رجل عميق", 0.72f, 0.96f, 0.12f, 0.82f),
+    WOMAN("woman", "Woman", "امرأة", 1.28f, 1.02f, 0.05f, 1.18f),
+    KID("kid", "Child", "طفل", 1.50f, 1.06f, 0f, 1.32f),
+    ROBOT("robot", "Robot", "روبوت", 0.92f, 1.0f, 0.22f, 0.95f, robotize = true),
+    ALIEN("alien", "Alien", "فضائي", 1.16f, 1.04f, 0.42f, 1.24f, alienMod = true),
+    ECHO("echo", "Echo", "صدى", 1.0f, 1.0f, 0.72f, 1.0f),
+    RADIO("radio", "Radio", "راديو", 0.96f, 1.0f, 0.10f, 0.88f, radioFilter = true),
+    MONSTER("monster", "Monster", "وحش", 0.62f, 0.88f, 0.35f, 0.72f, robotize = true),
 }
 
 enum class CallBackgroundStyle(val title: String, val gradientHexStart: Long, val gradientHexEnd: Long) {
@@ -208,14 +237,34 @@ data class ActiveCallSession(
     val customRingtone: String = "Callix Pulse",
     val vibrationPattern: String = "Heartbeat",
     val simSlot: Int = 1,
+    val callVia: CallViaOption = CallViaOption.SIM_1,
     val muted: Boolean = false,
     val speakerOn: Boolean = false,
+    val onHold: Boolean = false,
+    val mergedCallsCount: Int = 1,
+    val audioOutput: AudioOutputRoute = AudioOutputRoute.EARPIECE,
+    val notes: String = "",
     val frontCamera: Boolean = true,
+    val cameraMuted: Boolean = false,
+    val videoQuality: String = "Full HD",
+    val beautyFilter: Boolean = true,
+    val backgroundBlur: Boolean = false,
+    val lowLightBoost: Boolean = false,
+    val noiseCancellation: Boolean = true,
     val screenSharing: Boolean = false,
+    val groupParticipants: List<String> = emptyList(),
+    val handRaised: Boolean = false,
+    val poorNetworkMode: Boolean = false,
     val pipMode: Boolean = false,
     val recording: Boolean = false,
     val voicePreset: VoicePreset = VoicePreset.NORMAL,
     val pitchSlider: Float = 1.0f,
+    val speedSlider: Float = 1.0f,
+    val reverbSlider: Float = 0.0f,
+    val formantSlider: Float = 1.0f,
+    val earphonePreview: Boolean = false,
+    val signalBars: Int = 4,
+    val flashOnRing: Boolean = false,
     val elapsedSeconds: Int = 0,
 )
 

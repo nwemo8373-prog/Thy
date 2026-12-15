@@ -10,11 +10,6 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,37 +23,58 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Message
+import androidx.compose.material.icons.automirrored.filled.ScreenShare
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AddIcCall
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.CallMerge
 import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.NoiseAware
+import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
-import androidx.compose.material.icons.automirrored.filled.ScreenShare
+import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
+import androidx.compose.material.icons.filled.WifiOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -68,7 +84,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -77,15 +92,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.data.DeviceTelecomHelper
+import com.example.data.cache.CallixAppSettings
+import com.example.data.cache.CustomVoicePreset
 import com.example.domain.model.ActiveCallSession
+import com.example.domain.model.AudioOutputRoute
 import com.example.domain.model.CallixLocalizedStrings
 import com.example.domain.model.VoicePreset
-import com.example.ui.components.CallerIdBadge
 import com.example.ui.components.ContactAvatar
 import com.example.ui.theme.CallixAmber
+import com.example.ui.theme.CallixAmberSoft
 import com.example.ui.theme.CallixCard
 import com.example.ui.theme.CallixCardElevated
 import com.example.ui.theme.CallixGreen
@@ -104,20 +124,39 @@ import com.example.ui.theme.MonoFontFamily
 fun ActiveCallHost(
     session: ActiveCallSession,
     strings: CallixLocalizedStrings,
+    appSettings: CallixAppSettings,
     isLiveMicActive: Boolean,
     micLevel: Float,
     onAccept: () -> Unit,
-    onDecline: (quickReply: String?) -> Unit,
+    onDecline: (quickReply: String?, remindMinutes: Int?) -> Unit,
+    onBlockAndReport: () -> Unit,
     onEndCall: (generateAiSummary: Boolean) -> Unit,
     onToggleMute: () -> Unit,
     onToggleSpeaker: () -> Unit,
+    onSelectAudioOutput: (AudioOutputRoute) -> Unit,
+    onToggleHold: () -> Unit,
+    onAddAndMergeCall: () -> Unit,
+    onUpdateNotes: (String) -> Unit,
+    onSaveNotesToContact: () -> Unit,
     onToggleCameraFacing: () -> Unit,
+    onToggleCameraMute: () -> Unit,
     onToggleVideoMode: () -> Unit,
+    onCycleVideoQuality: () -> Unit,
+    onToggleBeautyFilter: () -> Unit,
+    onToggleBackgroundBlur: () -> Unit,
+    onToggleLowLightBoost: () -> Unit,
+    onToggleNoiseCancellation: () -> Unit,
     onToggleScreenShare: () -> Unit,
+    onToggleRaiseHand: () -> Unit,
+    onTogglePoorNetworkMode: () -> Unit,
+    onAddGroupParticipant: (String) -> Unit,
     onTogglePip: () -> Unit,
     onToggleRecording: () -> Unit,
     onSelectVoicePreset: (VoicePreset) -> Unit,
-    onUpdatePitch: (Float) -> Unit,
+    onUpdateVoiceSliders: (pitch: Float?, speed: Float?, reverb: Float?, formant: Float?) -> Unit,
+    onToggleEarphonePreview: () -> Unit,
+    onSaveCustomVoicePreset: (String) -> Unit,
+    onApplyCustomVoicePreset: (CustomVoicePreset) -> Unit,
     onToggleLiveMicPreview: (hasAudioPerm: Boolean) -> Unit,
 ) {
     if (session.pipMode && !session.isIncomingRinging) {
@@ -130,218 +169,54 @@ fun ActiveCallHost(
     }
 
     BackHandler {
-        if (!session.isIncomingRinging) {
-            onTogglePip()
-        }
+        if (!session.isIncomingRinging) onTogglePip()
     }
 
     if (session.isIncomingRinging) {
         IncomingCallFullScreen(
             session = session,
             strings = strings,
+            appSettings = appSettings,
             onAccept = onAccept,
-            onDecline = { onDecline(null) },
-            onQuickReply = { msg -> onDecline(msg) },
+            onDecline = onDecline,
+            onBlockAndReport = onBlockAndReport,
         )
     } else {
         InCallWebRtcScreen(
             session = session,
             strings = strings,
+            appSettings = appSettings,
             isLiveMicActive = isLiveMicActive,
             micLevel = micLevel,
             onEndCall = onEndCall,
             onToggleMute = onToggleMute,
             onToggleSpeaker = onToggleSpeaker,
+            onSelectAudioOutput = onSelectAudioOutput,
+            onToggleHold = onToggleHold,
+            onAddAndMergeCall = onAddAndMergeCall,
+            onUpdateNotes = onUpdateNotes,
+            onSaveNotesToContact = onSaveNotesToContact,
             onToggleCameraFacing = onToggleCameraFacing,
+            onToggleCameraMute = onToggleCameraMute,
             onToggleVideoMode = onToggleVideoMode,
+            onCycleVideoQuality = onCycleVideoQuality,
+            onToggleBeautyFilter = onToggleBeautyFilter,
+            onToggleBackgroundBlur = onToggleBackgroundBlur,
+            onToggleLowLightBoost = onToggleLowLightBoost,
+            onToggleNoiseCancellation = onToggleNoiseCancellation,
             onToggleScreenShare = onToggleScreenShare,
+            onToggleRaiseHand = onToggleRaiseHand,
+            onTogglePoorNetworkMode = onTogglePoorNetworkMode,
+            onAddGroupParticipant = onAddGroupParticipant,
             onTogglePip = onTogglePip,
             onToggleRecording = onToggleRecording,
             onSelectVoicePreset = onSelectVoicePreset,
-            onUpdatePitch = onUpdatePitch,
+            onUpdateVoiceSliders = onUpdateVoiceSliders,
+            onToggleEarphonePreview = onToggleEarphonePreview,
+            onSaveCustomVoicePreset = onSaveCustomVoicePreset,
+            onApplyCustomVoicePreset = onApplyCustomVoicePreset,
             onToggleLiveMicPreview = onToggleLiveMicPreview,
         )
-    }
-}
-
-@Composable
-private fun IncomingCallFullScreen(
-    session: ActiveCallSession,
-    strings: CallixLocalizedStrings,
-    onAccept: () -> Unit,
-    onDecline: () -> Unit,
-    onQuickReply: (String) -> Unit,
-) {
-    var showQuickReplies by remember { mutableStateOf(false) }
-    val pulse = rememberInfiniteTransition(label = "ring_pulse")
-    val ringScale by pulse.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.12f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "ring_scale",
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color(session.callBackground.gradientHexStart),
-                        Color(session.callBackground.gradientHexEnd),
-                        Color.Black,
-                    )
-                )
-            )
-            .safeDrawingPadding()
-            .padding(24.dp),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Spacer(Modifier.height(24.dp))
-                Text(
-                    text = if (session.isVideoCall) "Incoming Callix HD Video · SIM ${session.simSlot}" else "Incoming Callix Call · SIM ${session.simSlot}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = ElectricBlue,
-                )
-                Spacer(Modifier.height(22.dp))
-                Box(contentAlignment = Alignment.Center) {
-                    Box(
-                        modifier = Modifier
-                            .size(136.dp)
-                            .scale(ringScale)
-                            .clip(CircleShape)
-                            .background(
-                                if (session.spamScore >= 70) CallixRedSoft else ElectricBlueSoft
-                            ),
-                    )
-                    ContactAvatar(
-                        name = session.contactName,
-                        photoUri = session.photoUri,
-                        size = 112.dp,
-                        isSpam = session.spamScore >= 70,
-                    )
-                }
-                Spacer(Modifier.height(20.dp))
-                Text(
-                    text = session.contactName,
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = CallixTextPrimary,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = session.phoneNumber,
-                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
-                    color = CallixTextSecondary,
-                )
-                Spacer(Modifier.height(10.dp))
-                CallerIdBadge(
-                    spamScore = session.spamScore,
-                    tag = session.callerTag,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "Ringtone: ${session.customRingtone} · ${session.vibrationPattern}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CallixTextSecondary,
-                )
-            }
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                AnimatedVisibility(visible = showQuickReplies) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf(
-                            "I'll call you back in 10 minutes.",
-                            "In a meeting right now — text me!",
-                            "On my way, talk soon.",
-                        ).forEach { msg ->
-                            Surface(
-                                onClick = { onQuickReply(msg) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = CallixCard,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text(
-                                    text = msg,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = CallixTextPrimary,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Surface(
-                    onClick = { showQuickReplies = !showQuickReplies },
-                    shape = RoundedCornerShape(50),
-                    color = CallixCardElevated,
-                    modifier = Modifier.testTag("incoming_quick_reply_button"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Message, contentDescription = null, tint = CallixTextPrimary, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.quickReply, style = MaterialTheme.typography.labelLarge, color = CallixTextPrimary)
-                    }
-                }
-
-                Spacer(Modifier.height(28.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .size(74.dp)
-                                .clip(CircleShape)
-                                .background(CallixRed)
-                                .clickable(onClick = onDecline)
-                                .testTag("incoming_decline_button"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Filled.CallEnd, contentDescription = strings.declineCall, tint = Color.White, modifier = Modifier.size(34.dp))
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text(strings.declineCall, style = MaterialTheme.typography.labelLarge, color = CallixTextPrimary)
-                    }
-
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .size(74.dp)
-                                .clip(CircleShape)
-                                .background(CallixGreen)
-                                .clickable(onClick = onAccept)
-                                .testTag("incoming_accept_button"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Filled.Call, contentDescription = strings.acceptCall, tint = Color.White, modifier = Modifier.size(34.dp))
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text(strings.acceptCall, style = MaterialTheme.typography.labelLarge, color = CallixTextPrimary)
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -350,22 +225,46 @@ private fun IncomingCallFullScreen(
 private fun InCallWebRtcScreen(
     session: ActiveCallSession,
     strings: CallixLocalizedStrings,
+    appSettings: CallixAppSettings,
     isLiveMicActive: Boolean,
     micLevel: Float,
     onEndCall: (generateAiSummary: Boolean) -> Unit,
     onToggleMute: () -> Unit,
     onToggleSpeaker: () -> Unit,
+    onSelectAudioOutput: (AudioOutputRoute) -> Unit,
+    onToggleHold: () -> Unit,
+    onAddAndMergeCall: () -> Unit,
+    onUpdateNotes: (String) -> Unit,
+    onSaveNotesToContact: () -> Unit,
     onToggleCameraFacing: () -> Unit,
+    onToggleCameraMute: () -> Unit,
     onToggleVideoMode: () -> Unit,
+    onCycleVideoQuality: () -> Unit,
+    onToggleBeautyFilter: () -> Unit,
+    onToggleBackgroundBlur: () -> Unit,
+    onToggleLowLightBoost: () -> Unit,
+    onToggleNoiseCancellation: () -> Unit,
     onToggleScreenShare: () -> Unit,
+    onToggleRaiseHand: () -> Unit,
+    onTogglePoorNetworkMode: () -> Unit,
+    onAddGroupParticipant: (String) -> Unit,
     onTogglePip: () -> Unit,
     onToggleRecording: () -> Unit,
     onSelectVoicePreset: (VoicePreset) -> Unit,
-    onUpdatePitch: (Float) -> Unit,
+    onUpdateVoiceSliders: (pitch: Float?, speed: Float?, reverb: Float?, formant: Float?) -> Unit,
+    onToggleEarphonePreview: () -> Unit,
+    onSaveCustomVoicePreset: (String) -> Unit,
+    onApplyCustomVoicePreset: (CustomVoicePreset) -> Unit,
     onToggleLiveMicPreview: (hasAudioPerm: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     var showVoiceChanger by remember { mutableStateOf(false) }
+    var showInCallKeypad by remember { mutableStateOf(false) }
+    var showAudioPicker by remember { mutableStateOf(false) }
+    var showNotesDialog by remember { mutableStateOf(false) }
+    var showSavePresetDialog by remember { mutableStateOf(false) }
+    var lastReaction by remember { mutableStateOf<String?>(null) }
+    var dtmfSequence by remember { mutableStateOf("") }
 
     var hasCameraPerm by remember {
         mutableStateOf(
@@ -377,10 +276,7 @@ private fun InCallWebRtcScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         )
     }
-
-    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        hasCameraPerm = granted
-    }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasCameraPerm = it }
     val audioLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasAudioPerm = granted
         if (granted) onToggleLiveMicPreview(true)
@@ -404,8 +300,7 @@ private fun InCallWebRtcScreen(
             )
             .safeDrawingPadding(),
     ) {
-        // Live CameraX preview when Video Call is active and Camera permission granted
-        if (session.isVideoCall && hasCameraPerm && !session.screenSharing) {
+        if (session.isVideoCall && hasCameraPerm && !session.screenSharing && !session.cameraMuted) {
             CameraXLivePreview(
                 useFrontCamera = session.frontCamera,
                 modifier = Modifier.fillMaxSize(),
@@ -413,96 +308,190 @@ private fun InCallWebRtcScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.28f)),
+                    .background(
+                        Color.Black.copy(
+                            alpha = when {
+                                session.backgroundBlur -> 0.42f
+                                session.lowLightBoost -> 0.12f
+                                else -> 0.25f
+                            }
+                        )
+                    ),
             )
         }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // Top bar: HD badge, recording indicator, PiP toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(ElectricBlueSoft)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    ) {
-                        Text(
-                            text = if (session.screenSharing) "SCREEN SHARE" else if (session.isVideoCall) "WEBRTC HD" else "HD AUDIO",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ElectricBlue,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    if (session.recording) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(CallixRedSoft)
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+            // Top Status Bar: Quality, Signal, Recording Legal Notice, PiP
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            onClick = onCycleVideoQuality,
+                            shape = RoundedCornerShape(50),
+                            color = ElectricBlueSoft,
                         ) {
-                            Icon(Icons.Filled.FiberManualRecord, contentDescription = null, tint = CallixRed, modifier = Modifier.size(10.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("REC", style = MaterialTheme.typography.labelSmall, color = CallixRed, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.SignalCellularAlt, contentDescription = null, tint = ElectricBlue, modifier = Modifier.size(13.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (session.screenSharing) "SCREEN SHARE" else if (session.isVideoCall) session.videoQuality else "${session.callVia.labelEn} · ${session.signalBars}/4",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ElectricBlue,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                        if (session.recording) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(CallixRedSoft)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.FiberManualRecord, contentDescription = null, tint = CallixRed, modifier = Modifier.size(10.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("REC · Consent Notice", style = MaterialTheme.typography.labelSmall, color = CallixRed, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            onClick = onTogglePoorNetworkMode,
+                            shape = CircleShape,
+                            color = if (session.poorNetworkMode) CallixAmberSoft else CallixCard.copy(alpha = 0.85f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.WifiOff,
+                                contentDescription = "Simulate poor network",
+                                tint = if (session.poorNetworkMode) CallixAmber else CallixTextSecondary,
+                                modifier = Modifier.padding(9.dp).size(18.dp),
+                            )
+                        }
+                        Surface(
+                            onClick = onTogglePip,
+                            shape = CircleShape,
+                            color = CallixCard.copy(alpha = 0.85f),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PictureInPictureAlt,
+                                contentDescription = "Picture in Picture",
+                                tint = Color.White,
+                                modifier = Modifier.padding(9.dp).size(18.dp),
+                            )
                         }
                     }
                 }
-                Surface(
-                    onClick = onTogglePip,
-                    shape = CircleShape,
-                    color = CallixCard.copy(alpha = 0.85f),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PictureInPictureAlt,
-                        contentDescription = "Picture in Picture",
-                        tint = Color.White,
-                        modifier = Modifier.padding(10.dp).size(20.dp),
+
+                if (session.poorNetworkMode) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = CallixAmberSoft, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Poor network detected — automatically switched to audio-only to preserve call clarity.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CallixAmber,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+
+                if (session.recording) {
+                    Text(
+                        text = "Legal notice: All participants should be informed that this call is being recorded.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CallixTextSecondary,
                     )
                 }
             }
 
-            // Center participant identity
+            // Center Area: Group Video Grid OR Audio Avatar + Active Features
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
-                if (!session.isVideoCall || !hasCameraPerm || session.screenSharing) {
-                    ContactAvatar(name = session.contactName, photoUri = session.photoUri, size = 104.dp)
-                    Spacer(Modifier.height(14.dp))
+                if (session.isVideoCall && session.groupParticipants.size > 1) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(190.dp),
+                    ) {
+                        items(session.groupParticipants) { participant ->
+                            Box(
+                                modifier = Modifier
+                                    .height(86.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(CallixCard.copy(alpha = 0.85f))
+                                    .border(0.8.dp, ElectricBlue.copy(alpha = 0.4f), RoundedCornerShape(16.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    ContactAvatar(name = participant, size = 38.dp)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(participant, style = MaterialTheme.typography.labelSmall, color = CallixTextPrimary, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                } else if (!session.isVideoCall || !hasCameraPerm || session.cameraMuted || session.screenSharing) {
+                    ContactAvatar(name = session.contactName, photoUri = session.photoUri, size = 96.dp)
+                    Spacer(Modifier.height(10.dp))
                 }
+
                 Text(session.contactName, style = MaterialTheme.typography.headlineLarge, color = Color.White)
                 Text(
-                    text = "$timerText · SIM ${session.simSlot}",
+                    text = buildString {
+                        append(if (session.onHold) "ON HOLD · " else "")
+                        append("$timerText · ${session.audioOutput.label}")
+                        if (session.mergedCallsCount > 1) append(" · ${session.mergedCallsCount} merged")
+                    },
                     style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
-                    color = ElectricBlue,
+                    color = if (session.onHold) CallixAmber else ElectricBlue,
                 )
-                if (session.voicePreset != VoicePreset.NORMAL) {
-                    Spacer(Modifier.height(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(CallixPurpleSoft)
-                            .padding(horizontal = 12.dp, vertical = 5.dp),
-                    ) {
-                        Text(
-                            text = "Voice: ${session.voicePreset.titleEn} (${String.format("%.2fx", session.pitchSlider)})",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = CallixPurple,
-                        )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    if (session.voicePreset != VoicePreset.NORMAL) {
+                        Surface(shape = RoundedCornerShape(50), color = CallixPurpleSoft) {
+                            Text(
+                                text = "Voice: ${session.voicePreset.titleEn} (${String.format("%.2fx", session.pitchSlider)})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CallixPurple,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                    if (session.handRaised) {
+                        Surface(shape = RoundedCornerShape(50), color = CallixAmberSoft) {
+                            Text("✋ Hand Raised", style = MaterialTheme.typography.labelSmall, color = CallixAmber, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                        }
+                    }
+                    lastReaction?.let { react ->
+                        Surface(shape = RoundedCornerShape(50), color = ElectricBlueSoft) {
+                            Text(react, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                        }
                     }
                 }
+
                 if (session.isVideoCall && !hasCameraPerm) {
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = { cameraLauncher.launch(Manifest.permission.CAMERA) },
                         colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
@@ -512,113 +501,118 @@ private fun InCallWebRtcScreen(
                 }
             }
 
-            // Bottom Controls + Live Voice Changer Panel
+            // Expandable Drawers (Voice Changer E / Video Filters D / In-Call Keypad C)
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                AnimatedVisibility(visible = showVoiceChanger) {
+                // Video Effects & Reactions bar (Part D)
+                AnimatedVisibility(visible = session.isVideoCall) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(CallixCard.copy(alpha = 0.94f))
-                            .border(0.8.dp, CallixPurple.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(CallixCard.copy(alpha = 0.88f))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            VideoFeatureChip(Icons.Filled.Face, "Beauty", session.beautyFilter, onToggleBeautyFilter)
+                            VideoFeatureChip(Icons.Filled.BlurOn, "Bg Blur", session.backgroundBlur, onToggleBackgroundBlur)
+                            VideoFeatureChip(Icons.Filled.LightMode, "Low-Light", session.lowLightBoost, onToggleLowLightBoost)
+                            VideoFeatureChip(Icons.Filled.NoiseAware, "Noise Cancel", session.noiseCancellation, onToggleNoiseCancellation)
+                            VideoFeatureChip(Icons.Filled.VideocamOff, "Cam Off", session.cameraMuted, onToggleCameraMute)
+                            VideoFeatureChip(Icons.Filled.PanTool, "Raise Hand", session.handRaised, onToggleRaiseHand)
+                            VideoFeatureChip(Icons.Filled.GroupAdd, "+Guest (${session.groupParticipants.size}/8)", false) {
+                                onAddGroupParticipant("Guest ${session.groupParticipants.size + 1}")
+                            }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(strings.voiceChangerTitle, style = MaterialTheme.typography.titleMedium, color = CallixPurple)
-                            Surface(
-                                onClick = {
-                                    if (!hasAudioPerm) {
-                                        audioLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    } else {
-                                        onToggleLiveMicPreview(true)
-                                    }
-                                },
-                                shape = RoundedCornerShape(50),
-                                color = if (isLiveMicActive) CallixGreen.copy(alpha = 0.2f) else CallixCardElevated,
-                            ) {
-                                Text(
-                                    text = if (isLiveMicActive) "DSP Live ON" else "Test Live Mic",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isLiveMicActive) CallixGreen else CallixTextPrimary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-
-                        if (isLiveMicActive) {
-                            LinearProgressIndicator(
-                                progress = { micLevel.coerceIn(0.05f, 1f) },
-                                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)),
-                                color = CallixPurple,
-                                trackColor = CallixCardElevated,
-                            )
-                        }
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            VoicePreset.entries.forEach { preset ->
-                                val active = session.voicePreset == preset
+                            Text("Reactions:", style = MaterialTheme.typography.labelSmall, color = CallixTextSecondary)
+                            listOf("❤️", "🔥", "👏", "😂", "👍").forEach { emoji ->
                                 Surface(
-                                    onClick = { onSelectVoicePreset(preset) },
-                                    shape = RoundedCornerShape(50),
-                                    color = if (active) CallixPurpleSoft else CallixCardElevated,
-                                    border = androidx.compose.foundation.BorderStroke(
-                                        1.dp,
-                                        if (active) CallixPurple else CallixSeparator,
-                                    ),
+                                    onClick = { lastReaction = "$emoji Sent" },
+                                    shape = CircleShape,
+                                    color = CallixCardElevated,
                                 ) {
-                                    Text(
-                                        text = if (strings.isRtl) preset.titleAr else preset.titleEn,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (active) CallixPurple else CallixTextPrimary,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    )
+                                    Text(emoji, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp), fontSize = 15.sp)
                                 }
                             }
-                        }
-
-                        Column {
-                            Text(
-                                text = "Real-time Pitch: ${String.format("%.2fx", session.pitchSlider)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = CallixTextSecondary,
-                            )
-                            Slider(
-                                value = session.pitchSlider,
-                                onValueChange = onUpdatePitch,
-                                valueRange = 0.55f..1.75f,
-                                colors = SliderDefaults.colors(
-                                    thumbColor = CallixPurple,
-                                    activeTrackColor = CallixPurple,
-                                ),
-                            )
                         }
                     }
                 }
 
-                // 2 rows of WebRTC call controls
+                // Live Voice Changer Panel (Part E)
+                AnimatedVisibility(visible = showVoiceChanger) {
+                    VoiceChangerPanel(
+                        session = session,
+                        strings = strings,
+                        customPresets = appSettings.customVoicePresets,
+                        isLiveMicActive = isLiveMicActive,
+                        micLevel = micLevel,
+                        hasAudioPerm = hasAudioPerm,
+                        onRequestAudioPerm = { audioLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                        onToggleLiveMic = { onToggleLiveMicPreview(true) },
+                        onSelectPreset = onSelectVoicePreset,
+                        onApplyCustomPreset = onApplyCustomVoicePreset,
+                        onUpdateSliders = onUpdateVoiceSliders,
+                        onToggleEarphonePreview = onToggleEarphonePreview,
+                        onSavePresetClick = { showSavePresetDialog = true },
+                    )
+                }
+
+                // In-call DTMF Keypad (Part C)
+                AnimatedVisibility(visible = showInCallKeypad) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(CallixCard.copy(alpha = 0.95f))
+                            .padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = if (dtmfSequence.isEmpty()) "Tap digits to send DTMF" else dtmfSequence,
+                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
+                            color = ElectricBlue,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        listOf(listOf('1', '2', '3'), listOf('4', '5', '6'), listOf('7', '8', '9'), listOf('*', '0', '#')).forEach { row ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 3.dp)) {
+                                row.forEach { d ->
+                                    Surface(
+                                        onClick = {
+                                            DeviceTelecomHelper.playDtmfTone(d)
+                                            dtmfSequence += d
+                                        },
+                                        shape = CircleShape,
+                                        color = CallixCardElevated,
+                                        modifier = Modifier.size(46.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(d.toString(), style = MaterialTheme.typography.titleMedium, color = CallixTextPrimary)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Call Controls Grid (Mute, Audio Output, Keypad, Hold, Add/Merge, Video, Record, Voice FX, Notes, Share, End + AI)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(26.dp))
-                        .background(CallixCard.copy(alpha = 0.9f))
-                        .padding(vertical = 14.dp, horizontal = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(CallixCard.copy(alpha = 0.92f))
+                        .padding(vertical = 12.dp, horizontal = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                         CallControlPill(
                             icon = if (session.muted) Icons.Filled.MicOff else Icons.Filled.Mic,
                             label = if (session.muted) "Unmute" else "Mute",
@@ -627,28 +621,38 @@ private fun InCallWebRtcScreen(
                         )
                         CallControlPill(
                             icon = Icons.AutoMirrored.Filled.VolumeUp,
-                            label = "Speaker",
-                            active = session.speakerOn,
-                            onClick = onToggleSpeaker,
+                            label = "Audio",
+                            active = session.speakerOn || session.audioOutput != AudioOutputRoute.EARPIECE,
+                            onClick = { showAudioPicker = true },
                         )
+                        CallControlPill(
+                            icon = Icons.Filled.Dialpad,
+                            label = "Keypad",
+                            active = showInCallKeypad,
+                            onClick = { showInCallKeypad = !showInCallKeypad },
+                        )
+                        CallControlPill(
+                            icon = Icons.Filled.Pause,
+                            label = if (session.onHold) "Resume" else "Hold",
+                            active = session.onHold,
+                            activeColor = CallixAmber,
+                            onClick = onToggleHold,
+                        )
+                        CallControlPill(
+                            icon = if (session.mergedCallsCount > 1) Icons.Filled.CallMerge else Icons.Filled.AddIcCall,
+                            label = if (session.mergedCallsCount > 1) "Merged" else "Add/Merge",
+                            active = session.mergedCallsCount > 1,
+                            onClick = onAddAndMergeCall,
+                        )
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                         CallControlPill(
                             icon = if (session.isVideoCall) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
                             label = "Video",
                             active = session.isVideoCall,
                             onClick = onToggleVideoMode,
                         )
-                        CallControlPill(
-                            icon = Icons.Filled.Cameraswitch,
-                            label = "Flip",
-                            active = false,
-                            onClick = onToggleCameraFacing,
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                    ) {
                         CallControlPill(
                             icon = Icons.Filled.GraphicEq,
                             label = "Voice FX",
@@ -657,17 +661,17 @@ private fun InCallWebRtcScreen(
                             onClick = { showVoiceChanger = !showVoiceChanger },
                         )
                         CallControlPill(
-                            icon = Icons.AutoMirrored.Filled.ScreenShare,
-                            label = "Share",
-                            active = session.screenSharing,
-                            onClick = onToggleScreenShare,
-                        )
-                        CallControlPill(
                             icon = Icons.Filled.FiberManualRecord,
                             label = "Record",
                             active = session.recording,
                             activeColor = CallixRed,
                             onClick = onToggleRecording,
+                        )
+                        CallControlPill(
+                            icon = Icons.Filled.EditNote,
+                            label = "Notes",
+                            active = session.notes.isNotBlank(),
+                            onClick = { showNotesDialog = true },
                         )
                         CallControlPill(
                             icon = Icons.Filled.AutoAwesome,
@@ -680,22 +684,315 @@ private fun InCallWebRtcScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        CallControlPill(
+                            icon = Icons.Filled.Cameraswitch,
+                            label = "Flip Cam",
+                            active = false,
+                            onClick = onToggleCameraFacing,
+                        )
                         Box(
                             modifier = Modifier
-                                .size(68.dp)
+                                .size(64.dp)
                                 .clip(CircleShape)
                                 .background(CallixRed)
                                 .clickable { onEndCall(false) }
                                 .testTag("active_call_end_button"),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Filled.CallEnd, contentDescription = "End Call", tint = Color.White, modifier = Modifier.size(30.dp))
+                            Icon(Icons.Filled.CallEnd, contentDescription = "End Call", tint = Color.White, modifier = Modifier.size(28.dp))
                         }
+                        CallControlPill(
+                            icon = Icons.AutoMirrored.Filled.ScreenShare,
+                            label = "Share",
+                            active = session.screenSharing,
+                            onClick = onToggleScreenShare,
+                        )
                     }
                 }
             }
+        }
+    }
+
+    if (showAudioPicker) {
+        AlertDialog(
+            onDismissRequest = { showAudioPicker = false },
+            containerColor = CallixCard,
+            title = { Text("Audio Output Device", color = CallixTextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AudioOutputRoute.entries.forEach { route ->
+                        val active = session.audioOutput == route
+                        Surface(
+                            onClick = {
+                                onSelectAudioOutput(route)
+                                showAudioPicker = false
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (active) ElectricBlueSoft else CallixCardElevated,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = route.label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (active) ElectricBlue else CallixTextPrimary,
+                                modifier = Modifier.padding(14.dp),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAudioPicker = false }) { Text("Close", color = ElectricBlue) }
+            },
+        )
+    }
+
+    if (showNotesDialog) {
+        AlertDialog(
+            onDismissRequest = { showNotesDialog = false },
+            containerColor = CallixCard,
+            title = { Text("In-Call Notes (${session.contactName})", color = CallixTextPrimary) },
+            text = {
+                OutlinedTextField(
+                    value = session.notes,
+                    onValueChange = onUpdateNotes,
+                    label = { Text("Notes saved to contact profile") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveNotesToContact()
+                        showNotesDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ElectricBlue),
+                ) {
+                    Text("Save to Profile")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNotesDialog = false }) { Text("Close", color = CallixTextSecondary) }
+            },
+        )
+    }
+
+    if (showSavePresetDialog) {
+        var presetName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showSavePresetDialog = false },
+            containerColor = CallixCard,
+            title = { Text("Save Custom Voice Preset", color = CallixTextPrimary) },
+            text = {
+                OutlinedTextField(
+                    value = presetName,
+                    onValueChange = { presetName = it },
+                    label = { Text("Preset Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveCustomVoicePreset(presetName)
+                        showSavePresetDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CallixPurple),
+                ) {
+                    Text("Save Preset")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSavePresetDialog = false }) { Text("Cancel", color = CallixTextSecondary) }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VoiceChangerPanel(
+    session: ActiveCallSession,
+    strings: CallixLocalizedStrings,
+    customPresets: List<CustomVoicePreset>,
+    isLiveMicActive: Boolean,
+    micLevel: Float,
+    hasAudioPerm: Boolean,
+    onRequestAudioPerm: () -> Unit,
+    onToggleLiveMic: () -> Unit,
+    onSelectPreset: (VoicePreset) -> Unit,
+    onApplyCustomPreset: (CustomVoicePreset) -> Unit,
+    onUpdateSliders: (pitch: Float?, speed: Float?, reverb: Float?, formant: Float?) -> Unit,
+    onToggleEarphonePreview: () -> Unit,
+    onSavePresetClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(300.dp)
+            .clip(RoundedCornerShape(22.dp))
+            .background(CallixCard.copy(alpha = 0.96f))
+            .border(0.8.dp, CallixPurple.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(strings.voiceChangerTitle, style = MaterialTheme.typography.titleMedium, color = CallixPurple)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    onClick = onSavePresetClick,
+                    shape = RoundedCornerShape(50),
+                    color = CallixCardElevated,
+                ) {
+                    Text("Save Custom", style = MaterialTheme.typography.labelSmall, color = ElectricBlue, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                }
+                Surface(
+                    onClick = { if (!hasAudioPerm) onRequestAudioPerm() else onToggleLiveMic() },
+                    shape = RoundedCornerShape(50),
+                    color = if (isLiveMicActive) CallixGreen.copy(alpha = 0.22f) else CallixCardElevated,
+                ) {
+                    Text(
+                        text = if (isLiveMicActive) "DSP Live ON" else "Test Live Mic",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isLiveMicActive) CallixGreen else CallixTextPrimary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+
+        if (isLiveMicActive) {
+            LinearProgressIndicator(
+                progress = { micLevel.coerceIn(0.05f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)),
+                color = CallixPurple,
+                trackColor = CallixCardElevated,
+            )
+        }
+
+        // Large Preset Cards (9 presets)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            VoicePreset.entries.forEach { preset ->
+                val active = session.voicePreset == preset
+                Surface(
+                    onClick = { onSelectPreset(preset) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (active) CallixPurpleSoft else CallixCardElevated,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, if (active) CallixPurple else CallixSeparator),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(
+                            text = if (strings.isRtl) preset.titleAr else preset.titleEn,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (active) CallixPurple else CallixTextPrimary,
+                        )
+                        Text(
+                            text = "${String.format("%.2fx", preset.pitchFactor)} pitch",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CallixTextSecondary,
+                        )
+                    }
+                }
+            }
+            customPresets.forEach { custom ->
+                Surface(
+                    onClick = { onApplyCustomPreset(custom) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = ElectricBlueSoft,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, ElectricBlue),
+                ) {
+                    Text(
+                        text = "★ ${custom.name}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ElectricBlue,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+
+        // Earphone preview toggle
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Headphones, contentDescription = null, tint = CallixPurple, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Preview in earphones before applying", style = MaterialTheme.typography.labelMedium, color = CallixTextPrimary)
+            }
+            Switch(checked = session.earphonePreview, onCheckedChange = { onToggleEarphonePreview() })
+        }
+
+        VoiceSliderRow("Pitch", "${String.format("%.2fx", session.pitchSlider)}", session.pitchSlider, 0.55f..1.75f) {
+            onUpdateSliders(it, null, null, null)
+        }
+        VoiceSliderRow("Speed", "${String.format("%.2fx", session.speedSlider)}", session.speedSlider, 0.75f..1.35f) {
+            onUpdateSliders(null, it, null, null)
+        }
+        VoiceSliderRow("Reverb", "${(session.reverbSlider * 100).toInt()}%", session.reverbSlider, 0f..0.9f) {
+            onUpdateSliders(null, null, it, null)
+        }
+        VoiceSliderRow("Formant", "${String.format("%.2f", session.formantSlider)}", session.formantSlider, 0.7f..1.4f) {
+            onUpdateSliders(null, null, null, it)
+        }
+    }
+}
+
+@Composable
+private fun VoiceSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+) {
+    Column {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = CallixTextSecondary)
+            Text(valueText, style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily), color = CallixPurple)
+        }
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(thumbColor = CallixPurple, activeTrackColor = CallixPurple),
+        )
+    }
+}
+
+@Composable
+private fun VideoFeatureChip(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (active) ElectricBlueSoft else CallixCardElevated,
+        border = androidx.compose.foundation.BorderStroke(0.8.dp, if (active) ElectricBlue else CallixSeparator),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon, contentDescription = null, tint = if (active) ElectricBlue else CallixTextSecondary, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, color = if (active) ElectricBlue else CallixTextPrimary)
         }
     }
 }
@@ -769,32 +1066,29 @@ private fun CallControlPill(
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp),
+            .padding(horizontal = 4.dp, vertical = 3.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
+                .size(44.dp)
                 .clip(CircleShape)
                 .background(if (active) activeColor.copy(alpha = 0.25f) else CallixCardElevated)
-                .border(
-                    0.8.dp,
-                    if (active) activeColor else Color.Transparent,
-                    CircleShape,
-                ),
+                .border(0.8.dp, if (active) activeColor else Color.Transparent, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (active) activeColor else CallixTextPrimary,
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(3.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = if (active) activeColor else CallixTextSecondary,
+            maxLines = 1,
         )
     }
 }
@@ -817,23 +1111,14 @@ private fun CameraXLivePreview(
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
-                val selector = if (useFrontCamera) {
-                    CameraSelector.DEFAULT_FRONT_CAMERA
-                } else {
-                    CameraSelector.DEFAULT_BACK_CAMERA
-                }
+                val selector = if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
                 cameraProvider.unbindAll()
                 cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview)
             }
         }
         cameraProviderFuture.addListener(listener, executor)
-        onDispose {
-            runCatching { cameraProviderFuture.get().unbindAll() }
-        }
+        onDispose { runCatching { cameraProviderFuture.get().unbindAll() } }
     }
 
-    AndroidView(
-        factory = { previewView },
-        modifier = modifier,
-    )
+    AndroidView(factory = { previewView }, modifier = modifier)
 }

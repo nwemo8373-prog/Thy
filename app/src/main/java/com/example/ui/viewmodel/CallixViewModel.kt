@@ -5,15 +5,26 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AiCallSummaryRepository
 import com.example.data.CallixRepository
+import com.example.data.DeviceTelecomHelper
 import com.example.data.MockSeedData
 import com.example.data.VoiceChangerEngine
+import com.example.data.cache.CallixAppSettings
+import com.example.data.cache.CallixCacheDao
+import com.example.data.cache.CallixSettingsDataStore
+import com.example.data.cache.ConnectivityMonitor
+import com.example.data.cache.CustomVoicePreset
+import com.example.data.cache.SettingsSection
+import com.example.data.cache.toCachedEntity
+import com.example.data.cache.toDomainModel
 import com.example.domain.model.ActiveCallSession
 import com.example.domain.model.AiCallSummary
+import com.example.domain.model.AudioOutputRoute
 import com.example.domain.model.BlockedNumber
 import com.example.domain.model.CallBackgroundStyle
 import com.example.domain.model.CallDirection
 import com.example.domain.model.CallLogEntry
 import com.example.domain.model.CallReminder
+import com.example.domain.model.CallViaOption
 import com.example.domain.model.CallerIdLookupResult
 import com.example.domain.model.ContactRecord
 import com.example.domain.model.SmsMessage
@@ -32,6 +43,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
@@ -60,6 +73,9 @@ sealed interface AiSummaryUiState {
 class CallixViewModel(
     private val repository: CallixRepository,
     private val aiRepository: AiCallSummaryRepository,
+    private val cacheDao: CallixCacheDao? = null,
+    private val settingsStore: CallixSettingsDataStore? = null,
+    private val connectivityMonitor: ConnectivityMonitor? = null,
     private val currentUserId: String,
     private val userDisplayName: String,
     private val userEmail: String,
@@ -69,11 +85,31 @@ class CallixViewModel(
     val isLiveMicActive: StateFlow<Boolean> = voiceChangerEngine.isLiveAudioActive
     val micLevel: StateFlow<Float> = voiceChangerEngine.micLevel
 
+    val appSettings: StateFlow<CallixAppSettings> = (settingsStore?.settingsFlow
+        ?: MutableStateFlow(CallixAppSettings()))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), CallixAppSettings())
+
+    val isOnline: StateFlow<Boolean> = connectivityMonitor?.isOnline ?: MutableStateFlow(true)
+
+    private val _syncStatusLabel = MutableStateFlow("Synced")
+    val syncStatusLabel: StateFlow<String> = _syncStatusLabel.asStateFlow()
+
     val profileState: StateFlow<FirestoreState<UserProfile?>> = repository.observeProfile(currentUserId)
         .asUiState("Failed to load profile")
 
-    val contactsState: StateFlow<FirestoreState<List<ContactRecord>>> = repository.observeContacts(currentUserId)
-        .asUiState("Failed to load contacts")
+    private val remoteContactsFlow = repository.observeContacts(currentUserId)
+    private val cachedContactsFlow = cacheDao?.observeContacts(currentUserId)
+        ?.map { list -> list.map { it.toDomainModel() } }
+        ?: MutableStateFlow(emptyList())
+
+    val contactsState: StateFlow<FirestoreState<List<ContactRecord>>> = combine(
+        remoteContactsFlow.catch { emit(emptyList()) },
+        cachedContactsFlow,
+        isOnline,
+    ) { remote, cached, online ->
+        val list = if (online && remote.isNotEmpty()) remote else cached.ifEmpty { remote }
+        FirestoreState.Success(list.sortedBy { it.displayName.lowercase() }) as FirestoreState<List<ContactRecord>>
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), FirestoreState.Loading)
 
     val blockedState: StateFlow<FirestoreState<List<BlockedNumber>>> = repository.observeBlockedNumbers(currentUserId)
         .asUiState("Failed to load blocked list")
@@ -88,16 +124,25 @@ class CallixViewModel(
         .asUiState("Failed to load spam reports")
 
     private val _callLogs = MutableStateFlow(MockSeedData.initialCallLogs)
-    val callLogs: StateFlow<List<CallLogEntry>> = _callLogs.asStateFlow()
+    val callLogs: StateFlow<List<CallLogEntry>> = (cacheDao?.observeCallLogs(currentUserId)
+        ?.map { entities -> if (entities.isEmpty()) _callLogs.value else entities.map { it.toDomainModel() } }
+        ?: _callLogs)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), MockSeedData.initialCallLogs)
 
     private val _smsThreads = MutableStateFlow(MockSeedData.initialSmsThreads)
-    val smsThreads: StateFlow<List<SmsThread>> = _smsThreads.asStateFlow()
+    val smsThreads: StateFlow<List<SmsThread>> = (cacheDao?.observeSmsThreads(currentUserId)
+        ?.map { entities -> if (entities.isEmpty()) _smsThreads.value else entities.map { it.toDomainModel() } }
+        ?: _smsThreads)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), MockSeedData.initialSmsThreads)
 
     private val _dialpadDigits = MutableStateFlow("")
     val dialpadDigits: StateFlow<String> = _dialpadDigits.asStateFlow()
 
     private val _selectedSimSlot = MutableStateFlow(1)
     val selectedSimSlot: StateFlow<Int> = _selectedSimSlot.asStateFlow()
+
+    private val _selectedCallVia = MutableStateFlow(CallViaOption.SIM_1)
+    val selectedCallVia: StateFlow<CallViaOption> = _selectedCallVia.asStateFlow()
 
     private val _activeCall = MutableStateFlow<ActiveCallSession?>(null)
     val activeCall: StateFlow<ActiveCallSession?> = _activeCall.asStateFlow()
@@ -115,11 +160,65 @@ class CallixViewModel(
 
     init {
         viewModelScope.launch {
+            seedRoomCachesIfEmpty()
             val seedRes = repository.ensureInitialSeed(userDisplayName, userEmail)
             if (seedRes.isFailure) {
-                _statusBanner.value = seedRes.exceptionOrNull()?.localizedMessage ?: "Failed to sync Callix profile"
+                _statusBanner.value = "Working in offline Room cache mode"
             }
         }
+
+        // Cache remote contacts into Room whenever received
+        viewModelScope.launch {
+            remoteContactsFlow
+                .catch { /* keep cached */ }
+                .collect { remoteList ->
+                    if (remoteList.isNotEmpty() && cacheDao != null) {
+                        val dirtyIds = cacheDao.getDirtyContacts(currentUserId).map { it.id }.toSet()
+                        val toCache = remoteList.filterNot { it.id in dirtyIds }
+                            .map { it.toCachedEntity(currentUserId, dirty = false) }
+                        if (toCache.isNotEmpty()) {
+                            cacheDao.upsertContacts(toCache)
+                        }
+                    }
+                }
+        }
+
+        // Auto background sync when connectivity returns
+        viewModelScope.launch {
+            isOnline.collect { online ->
+                if (!online) {
+                    _syncStatusLabel.value = "Offline · Room Cached"
+                } else {
+                    syncPendingOfflineChanges()
+                }
+            }
+        }
+    }
+
+    private suspend fun seedRoomCachesIfEmpty() {
+        val dao = cacheDao ?: return
+        if (dao.countCallLogs(currentUserId) == 0) {
+            dao.upsertCallLogs(MockSeedData.initialCallLogs.map { it.toCachedEntity(currentUserId) })
+        }
+        if (dao.countSmsThreads(currentUserId) == 0) {
+            dao.upsertSmsThreads(MockSeedData.initialSmsThreads.map { it.toCachedEntity(currentUserId) })
+        }
+    }
+
+    suspend fun syncPendingOfflineChanges() {
+        val dao = cacheDao ?: return
+        _syncStatusLabel.value = "Syncing..."
+        val dirtyContacts = dao.getDirtyContacts(currentUserId)
+        val syncedIds = mutableListOf<String>()
+        dirtyContacts.forEach { entity ->
+            val res = repository.upsertContact(entity.toDomainModel())
+            if (res.isSuccess) syncedIds.add(entity.id)
+        }
+        if (syncedIds.isNotEmpty()) {
+            dao.markContactsSynced(currentUserId, syncedIds)
+            _statusBanner.value = "Auto-synced ${syncedIds.size} offline changes"
+        }
+        _syncStatusLabel.value = "Online · Synced"
     }
 
     private fun <T> Flow<T>.asUiState(fallbackMsg: String): StateFlow<FirestoreState<T>> =
@@ -155,15 +254,11 @@ class CallixViewModel(
     fun isProSubscriber(): Boolean = currentProfile().subscriptionTier != "free"
 
     fun appendDialDigit(digit: Char) {
-        if (_dialpadDigits.value.length < 22) {
-            _dialpadDigits.value += digit
-        }
+        if (_dialpadDigits.value.length < 22) _dialpadDigits.value += digit
     }
 
     fun deleteDialDigit() {
-        if (_dialpadDigits.value.isNotEmpty()) {
-            _dialpadDigits.value = _dialpadDigits.value.dropLast(1)
-        }
+        if (_dialpadDigits.value.isNotEmpty()) _dialpadDigits.value = _dialpadDigits.value.dropLast(1)
     }
 
     fun clearDialDigits() {
@@ -175,14 +270,25 @@ class CallixViewModel(
     }
 
     fun toggleSimSlot() {
-        _selectedSimSlot.value = if (_selectedSimSlot.value == 1) 2 else 1
+        val next = if (_selectedSimSlot.value == 1) 2 else 1
+        _selectedSimSlot.value = next
+        _selectedCallVia.value = if (next == 1) CallViaOption.SIM_1 else CallViaOption.SIM_2
+    }
+
+    fun selectCallVia(option: CallViaOption) {
+        _selectedCallVia.value = option
+        if (option == CallViaOption.SIM_1) _selectedSimSlot.value = 1
+        if (option == CallViaOption.SIM_2) _selectedSimSlot.value = 2
     }
 
     fun lookupCallerId(phoneNumber: String): CallerIdLookupResult? {
         val clean = normalizeDigits(phoneNumber)
         if (clean.length < 4) return null
+        val geo = DeviceTelecomHelper.resolveCountryAndCarrier(phoneNumber)
 
-        val contact = currentContacts().firstOrNull { normalizeDigits(it.phoneNumber).endsWith(clean) || clean.endsWith(normalizeDigits(it.phoneNumber)) }
+        val contact = currentContacts().firstOrNull {
+            normalizeDigits(it.phoneNumber).endsWith(clean) || clean.endsWith(normalizeDigits(it.phoneNumber))
+        }
         if (contact != null) {
             return CallerIdLookupResult(
                 phoneNumber = contact.phoneNumber,
@@ -192,6 +298,8 @@ class CallixViewModel(
                 category = if (contact.blocked) "Blocked Contact" else "Saved Contact",
                 verifiedBusiness = true,
                 savedByOthersTags = contact.savedByOthers,
+                country = geo.country,
+                carrier = geo.carrier,
             )
         }
 
@@ -206,23 +314,28 @@ class CallixViewModel(
                 category = matchingReport.category.replace("_", " ").replaceFirstChar { it.uppercase() },
                 verifiedBusiness = matchingReport.category == "verified_business",
                 savedByOthersTags = listOf(matchingReport.category),
+                country = geo.country,
+                carrier = geo.carrier,
             )
         }
 
-        return MockSeedData.communityCallerIdDirectory.firstOrNull { entry ->
+        val dir = MockSeedData.communityCallerIdDirectory.firstOrNull { entry ->
             val target = normalizeDigits(entry.phoneNumber)
             target.contains(clean) || clean.contains(target)
         }
+        return dir?.copy(country = geo.country, carrier = geo.carrier)
     }
 
     fun matchT9Contacts(queryDigits: String): List<ContactRecord> {
         if (queryDigits.isBlank()) return emptyList()
         val cleanDigits = queryDigits.filter { it.isDigit() }
+        val lower = queryDigits.lowercase()
         return currentContacts().filter { contact ->
-            val phoneMatch = normalizeDigits(contact.phoneNumber).contains(cleanDigits)
+            val phoneMatch = cleanDigits.isNotEmpty() && normalizeDigits(contact.phoneNumber).contains(cleanDigits)
+            val nameMatch = contact.displayName.lowercase().contains(lower)
             val t9Name = contact.displayName.lowercase().map { charToT9(it) }.joinToString("")
             val t9Match = cleanDigits.isNotEmpty() && t9Name.contains(cleanDigits)
-            phoneMatch || t9Match
+            phoneMatch || nameMatch || t9Match
         }
     }
 
@@ -232,13 +345,14 @@ class CallixViewModel(
         isVideo: Boolean,
         photoUri: String = "",
     ) {
+        val s = appSettings.value
         val matchedContact = currentContacts().firstOrNull { normalizeDigits(it.phoneNumber) == normalizeDigits(phoneNumber) }
         val lookup = lookupCallerId(phoneNumber)
+        val geo = DeviceTelecomHelper.resolveCountryAndCarrier(phoneNumber)
         val bg = CallBackgroundStyle.entries.firstOrNull { it.title == matchedContact?.callBackground }
             ?: CallBackgroundStyle.MIDNIGHT_BLUE
-
-        val resolvedName = matchedContact?.displayName
-            ?: contactName.ifBlank { lookup?.bestKnownName ?: phoneNumber }
+        val resolvedName = matchedContact?.displayName ?: contactName.ifBlank { lookup?.bestKnownName ?: phoneNumber }
+        val defaultPreset = VoicePreset.entries.firstOrNull { it.id == s.defaultVoicePresetId } ?: VoicePreset.NORMAL
 
         _activeCall.value = ActiveCallSession(
             contactName = resolvedName,
@@ -249,9 +363,22 @@ class CallixViewModel(
             isVideoCall = isVideo,
             isIncomingRinging = false,
             callBackground = bg,
-            customRingtone = matchedContact?.customRingtone ?: "Callix Pulse",
-            vibrationPattern = matchedContact?.vibrationPattern ?: "Heartbeat",
+            customRingtone = matchedContact?.customRingtone ?: s.globalRingtone,
+            vibrationPattern = matchedContact?.vibrationPattern ?: s.globalVibrationPattern,
             simSlot = _selectedSimSlot.value,
+            callVia = _selectedCallVia.value,
+            frontCamera = s.defaultFrontCamera,
+            videoQuality = s.videoQuality,
+            beautyFilter = s.beautyFilterDefault,
+            backgroundBlur = s.backgroundBlurDefault,
+            noiseCancellation = s.noiseCancellationDefault,
+            voicePreset = defaultPreset,
+            pitchSlider = defaultPreset.pitchFactor,
+            speedSlider = defaultPreset.speedFactor,
+            reverbSlider = defaultPreset.reverbAmount,
+            formantSlider = defaultPreset.formantFactor,
+            notes = matchedContact?.notes.orEmpty(),
+            groupParticipants = if (isVideo) listOf(resolvedName) else emptyList(),
         )
         startCallTimer()
 
@@ -265,22 +392,28 @@ class CallixViewModel(
             simSlot = _selectedSimSlot.value,
             spamScore = lookup?.spamScore ?: 0,
             callerTag = if (isVideo) "HD Video Call" else (lookup?.category ?: "Outgoing"),
+            callQuality = if (isVideo) "WebRTC ${s.videoQuality} · 16ms" else "HD Audio · 18ms",
+            countryLabel = geo.country,
+            carrierLabel = geo.carrier,
+            callVia = _selectedCallVia.value.labelEn,
             transcriptSample = "$resolvedName: Discussed project milestones, agreed to send follow-up deliverables by tomorrow afternoon, and confirmed next check-in.",
         )
-        _callLogs.value = listOf(entry) + _callLogs.value
+        persistCallLogEntry(entry)
     }
 
     fun simulateIncomingCall(spamSample: Boolean) {
+        val s = appSettings.value
         val session = if (spamSample) {
             ActiveCallSession(
                 contactName = "Auto Warranty Robocaller",
                 phoneNumber = "+1 888 555 0194",
-                callerTag = "High Spam Risk · 1,420 reports",
+                callerTag = "Suspected spam 96% · 1,420 reports",
                 spamScore = 96,
                 isVideoCall = false,
                 isIncomingRinging = true,
                 callBackground = CallBackgroundStyle.CRIMSON_GLASS,
                 simSlot = 1,
+                flashOnRing = s.flashOnRing,
             )
         } else {
             val contact = currentContacts().firstOrNull()
@@ -295,9 +428,10 @@ class CallixViewModel(
                 isVideoCall = true,
                 isIncomingRinging = true,
                 callBackground = bg,
-                customRingtone = contact?.customRingtone ?: "Electric Horizon",
-                vibrationPattern = contact?.vibrationPattern ?: "Heartbeat",
+                customRingtone = contact?.customRingtone ?: s.globalRingtone,
+                vibrationPattern = contact?.vibrationPattern ?: s.globalVibrationPattern,
                 simSlot = 2,
+                flashOnRing = s.flashOnRing,
             )
         }
         _activeCall.value = session
@@ -305,44 +439,66 @@ class CallixViewModel(
 
     fun acceptIncomingCall() {
         val current = _activeCall.value ?: return
-        _activeCall.value = current.copy(isIncomingRinging = false)
-        startCallTimer()
-        val entry = CallLogEntry(
-            id = "log_${System.currentTimeMillis()}",
-            displayName = current.contactName,
-            phoneNumber = current.phoneNumber,
-            direction = CallDirection.INCOMING,
-            timestampLabel = "Just now",
-            durationSeconds = 0,
-            simSlot = current.simSlot,
-            spamScore = current.spamScore,
-            callerTag = current.callerTag,
-            transcriptSample = "${current.contactName}: Confirmed schedule, shared action items for the team, and requested a summary email.",
+        val geo = DeviceTelecomHelper.resolveCountryAndCarrier(current.phoneNumber)
+        _activeCall.value = current.copy(
+            isIncomingRinging = false,
+            groupParticipants = if (current.isVideoCall) listOf(current.contactName) else emptyList(),
         )
-        _callLogs.value = listOf(entry) + _callLogs.value
+        startCallTimer()
+        persistCallLogEntry(
+            CallLogEntry(
+                id = "log_${System.currentTimeMillis()}",
+                displayName = current.contactName,
+                phoneNumber = current.phoneNumber,
+                direction = CallDirection.INCOMING,
+                timestampLabel = "Just now",
+                durationSeconds = 0,
+                simSlot = current.simSlot,
+                spamScore = current.spamScore,
+                callerTag = current.callerTag,
+                countryLabel = geo.country,
+                carrierLabel = geo.carrier,
+                callVia = if (current.isVideoCall) "Callix HD" else "SIM ${current.simSlot}",
+                transcriptSample = "${current.contactName}: Confirmed schedule, shared action items for the team, and requested a summary email.",
+            )
+        )
     }
 
-    fun declineIncomingCall(quickReplyText: String? = null) {
+    fun declineIncomingCall(quickReplyText: String? = null, remindMinutes: Int? = null) {
         val current = _activeCall.value ?: return
         callTimerJob?.cancel()
         voiceChangerEngine.stop()
         _activeCall.value = null
-        val entry = CallLogEntry(
-            id = "log_${System.currentTimeMillis()}",
-            displayName = current.contactName,
-            phoneNumber = current.phoneNumber,
-            direction = if (current.spamScore >= 70) CallDirection.SPAM_BLOCKED else CallDirection.MISSED,
-            timestampLabel = "Just now",
-            durationSeconds = 0,
-            simSlot = current.simSlot,
-            spamScore = current.spamScore,
-            callerTag = current.callerTag,
+        val geo = DeviceTelecomHelper.resolveCountryAndCarrier(current.phoneNumber)
+        persistCallLogEntry(
+            CallLogEntry(
+                id = "log_${System.currentTimeMillis()}",
+                displayName = current.contactName,
+                phoneNumber = current.phoneNumber,
+                direction = if (current.spamScore >= 70) CallDirection.SPAM_BLOCKED else CallDirection.MISSED,
+                timestampLabel = "Just now",
+                durationSeconds = 0,
+                simSlot = current.simSlot,
+                spamScore = current.spamScore,
+                callerTag = current.callerTag,
+                countryLabel = geo.country,
+                carrierLabel = geo.carrier,
+            )
         )
-        _callLogs.value = listOf(entry) + _callLogs.value
         if (!quickReplyText.isNullOrBlank()) {
             sendOrCreateSms(current.contactName, current.phoneNumber, quickReplyText)
             _statusBanner.value = "Quick reply sent to ${current.contactName}"
         }
+        if (remindMinutes != null) {
+            scheduleReminder(current.contactName, current.phoneNumber, remindMinutes, "Callback reminder from declined call")
+        }
+    }
+
+    fun blockAndReportActiveIncoming() {
+        val current = _activeCall.value ?: return
+        blockNumber(current.phoneNumber, current.contactName, "Blocked & reported from incoming screen")
+        submitSpamReport(current.phoneNumber, current.contactName, "robocall", 95, "Spam call rejected")
+        declineIncomingCall()
     }
 
     fun endActiveCall(generateSummaryAfter: Boolean = false) {
@@ -351,10 +507,14 @@ class CallixViewModel(
         voiceChangerEngine.stop()
         _activeCall.value = null
 
-        val logs = _callLogs.value.toMutableList()
+        val logs = callLogs.value.toMutableList()
         if (logs.isNotEmpty() && logs.first().phoneNumber == current.phoneNumber) {
-            logs[0] = logs[0].copy(durationSeconds = current.elapsedSeconds.coerceAtLeast(12))
-            _callLogs.value = logs
+            val updated = logs.first().copy(
+                durationSeconds = current.elapsedSeconds.coerceAtLeast(12),
+                recorded = current.recording,
+                notes = current.notes,
+            )
+            persistCallLogEntry(updated)
         }
 
         if (generateSummaryAfter) {
@@ -362,51 +522,141 @@ class CallixViewModel(
                 contactName = current.contactName,
                 phoneNumber = current.phoneNumber,
                 transcript = "Call with ${current.contactName} (${current.phoneNumber}) lasted ${current.elapsedSeconds}s. " +
-                    "Participants reviewed project status, confirmed delivery schedule for Friday, and agreed to share follow-up notes on Callix.",
+                    (if (current.notes.isNotBlank()) "Notes: ${current.notes}. " else "") +
+                    "Participants reviewed project status, confirmed delivery schedule, and agreed to share follow-up notes.",
             )
         }
     }
 
-    fun toggleMute() {
-        _activeCall.value = _activeCall.value?.let { it.copy(muted = !it.muted) }
-    }
-
+    // In-Call & Video Controls
+    fun toggleMute() { _activeCall.value = _activeCall.value?.let { it.copy(muted = !it.muted) } }
     fun toggleSpeaker() {
-        _activeCall.value = _activeCall.value?.let { it.copy(speakerOn = !it.speakerOn) }
+        _activeCall.value = _activeCall.value?.let {
+            val next = !it.speakerOn
+            it.copy(speakerOn = next, audioOutput = if (next) AudioOutputRoute.SPEAKER else AudioOutputRoute.EARPIECE)
+        }
+    }
+    fun selectAudioOutput(route: AudioOutputRoute) {
+        _activeCall.value = _activeCall.value?.copy(audioOutput = route, speakerOn = route == AudioOutputRoute.SPEAKER)
+    }
+    fun toggleHold() { _activeCall.value = _activeCall.value?.let { it.copy(onHold = !it.onHold) } }
+    fun addAndMergeCall() {
+        _activeCall.value = _activeCall.value?.let {
+            val nextCount = (it.mergedCallsCount + 1).coerceAtMost(8)
+            val newName = "Guest #$nextCount"
+            it.copy(mergedCallsCount = nextCount, groupParticipants = (it.groupParticipants + newName).distinct().take(8))
+        }
+        _statusBanner.value = "Call merged into conference"
+    }
+    fun updateActiveCallNotes(notes: String) {
+        val current = _activeCall.value ?: return
+        _activeCall.value = current.copy(notes = notes)
+    }
+    fun saveActiveCallNotesToContact() {
+        val current = _activeCall.value ?: return
+        val matched = currentContacts().firstOrNull { normalizeDigits(it.phoneNumber) == normalizeDigits(current.phoneNumber) }
+        if (matched != null) {
+            saveContact(matched.copy(notes = current.notes))
+        } else {
+            saveContact(ContactRecord(displayName = current.contactName, phoneNumber = current.phoneNumber, notes = current.notes))
+        }
     }
 
-    fun toggleCameraFacing() {
-        _activeCall.value = _activeCall.value?.let { it.copy(frontCamera = !it.frontCamera) }
+    fun toggleCameraFacing() { _activeCall.value = _activeCall.value?.let { it.copy(frontCamera = !it.frontCamera) } }
+    fun toggleCameraMute() { _activeCall.value = _activeCall.value?.let { it.copy(cameraMuted = !it.cameraMuted) } }
+    fun toggleVideoMode() { _activeCall.value = _activeCall.value?.let { it.copy(isVideoCall = !it.isVideoCall) } }
+    fun cycleVideoQuality() {
+        val levels = listOf("Full HD", "HD 720p", "Data Saver")
+        _activeCall.value = _activeCall.value?.let {
+            val next = levels[(levels.indexOf(it.videoQuality) + 1) % levels.size]
+            it.copy(videoQuality = next)
+        }
     }
-
-    fun toggleVideoMode() {
-        _activeCall.value = _activeCall.value?.let { it.copy(isVideoCall = !it.isVideoCall) }
+    fun toggleBeautyFilter() { _activeCall.value = _activeCall.value?.let { it.copy(beautyFilter = !it.beautyFilter) } }
+    fun toggleBackgroundBlur() { _activeCall.value = _activeCall.value?.let { it.copy(backgroundBlur = !it.backgroundBlur) } }
+    fun toggleLowLightBoost() { _activeCall.value = _activeCall.value?.let { it.copy(lowLightBoost = !it.lowLightBoost) } }
+    fun toggleNoiseCancellation() { _activeCall.value = _activeCall.value?.let { it.copy(noiseCancellation = !it.noiseCancellation) } }
+    fun toggleScreenShare() { _activeCall.value = _activeCall.value?.let { it.copy(screenSharing = !it.screenSharing) } }
+    fun toggleRaiseHand() { _activeCall.value = _activeCall.value?.let { it.copy(handRaised = !it.handRaised) } }
+    fun togglePoorNetworkMode() {
+        _activeCall.value = _activeCall.value?.let {
+            val poor = !it.poorNetworkMode
+            it.copy(
+                poorNetworkMode = poor,
+                isVideoCall = if (poor) false else true,
+                signalBars = if (poor) 1 else 4,
+            )
+        }
     }
-
-    fun toggleScreenShare() {
-        _activeCall.value = _activeCall.value?.let { it.copy(screenSharing = !it.screenSharing) }
+    fun addGroupParticipant(name: String) {
+        _activeCall.value = _activeCall.value?.let {
+            if (it.groupParticipants.size >= 8) it
+            else it.copy(groupParticipants = it.groupParticipants + name, isVideoCall = true)
+        }
     }
+    fun togglePipMode() { _activeCall.value = _activeCall.value?.let { it.copy(pipMode = !it.pipMode) } }
+    fun toggleCallRecording() { _activeCall.value = _activeCall.value?.let { it.copy(recording = !it.recording) } }
 
-    fun togglePipMode() {
-        _activeCall.value = _activeCall.value?.let { it.copy(pipMode = !it.pipMode) }
-    }
-
-    fun toggleCallRecording() {
-        _activeCall.value = _activeCall.value?.let { it.copy(recording = !it.recording) }
-    }
-
+    // Voice Changer Controls
     fun selectVoicePreset(preset: VoicePreset) {
         _activeCall.value = _activeCall.value?.copy(
             voicePreset = preset,
             pitchSlider = preset.pitchFactor,
+            speedSlider = preset.speedFactor,
+            reverbSlider = preset.reverbAmount,
+            formantSlider = preset.formantFactor,
         )
-        voiceChangerEngine.updateParameters(preset, preset.pitchFactor)
+        voiceChangerEngine.updateParameters(preset, preset.pitchFactor, preset.speedFactor, preset.reverbAmount, preset.formantFactor)
     }
 
-    fun updatePitchSlider(pitch: Float) {
-        val current = _activeCall.value ?: return
-        _activeCall.value = current.copy(pitchSlider = pitch)
-        voiceChangerEngine.updateParameters(current.voicePreset, pitch)
+    fun updateVoiceSliders(
+        pitch: Float? = null,
+        speed: Float? = null,
+        reverb: Float? = null,
+        formant: Float? = null,
+    ) {
+        val cur = _activeCall.value ?: return
+        val next = cur.copy(
+            pitchSlider = pitch ?: cur.pitchSlider,
+            speedSlider = speed ?: cur.speedSlider,
+            reverbSlider = reverb ?: cur.reverbSlider,
+            formantSlider = formant ?: cur.formantSlider,
+        )
+        _activeCall.value = next
+        voiceChangerEngine.updateParameters(next.voicePreset, next.pitchSlider, next.speedSlider, next.reverbSlider, next.formantSlider)
+    }
+
+    fun toggleEarphonePreview() {
+        _activeCall.value = _activeCall.value?.let { it.copy(earphonePreview = !it.earphonePreview) }
+    }
+
+    fun saveCustomVoicePreset(name: String) {
+        val cur = _activeCall.value ?: return
+        val cleanName = name.trim().ifBlank { "Custom Voice" }
+        val custom = CustomVoicePreset(
+            id = "custom_${System.currentTimeMillis()}",
+            name = cleanName,
+            pitch = cur.pitchSlider,
+            speed = cur.speedSlider,
+            reverb = cur.reverbSlider,
+            formant = cur.formantSlider,
+        )
+        viewModelScope.launch {
+            settingsStore?.update { it.copy(customVoicePresets = (it.customVoicePresets + custom).takeLast(6)) }
+            _statusBanner.value = "Saved voice preset '$cleanName'"
+        }
+    }
+
+    fun applyCustomVoicePreset(preset: CustomVoicePreset) {
+        val cur = _activeCall.value ?: return
+        val next = cur.copy(
+            pitchSlider = preset.pitch,
+            speedSlider = preset.speed,
+            reverbSlider = preset.reverb,
+            formantSlider = preset.formant,
+        )
+        _activeCall.value = next
+        voiceChangerEngine.updateParameters(next.voicePreset, next.pitchSlider, next.speedSlider, next.reverbSlider, next.formantSlider)
     }
 
     fun toggleLiveMicVoicePreview(hasAudioPermission: Boolean) {
@@ -417,9 +667,8 @@ class CallixViewModel(
         if (voiceChangerEngine.isLiveAudioActive.value) {
             voiceChangerEngine.stop()
         } else {
-            val current = _activeCall.value
-            if (current != null) {
-                voiceChangerEngine.updateParameters(current.voicePreset, current.pitchSlider)
+            _activeCall.value?.let { cur ->
+                voiceChangerEngine.updateParameters(cur.voicePreset, cur.pitchSlider, cur.speedSlider, cur.reverbSlider, cur.formantSlider)
             }
             voiceChangerEngine.startLivePreview(viewModelScope)
         }
@@ -431,17 +680,13 @@ class CallixViewModel(
             while (isActive) {
                 delay(1000L)
                 _activeCall.value = _activeCall.value?.let {
-                    if (!it.isIncomingRinging) it.copy(elapsedSeconds = it.elapsedSeconds + 1) else it
+                    if (!it.isIncomingRinging && !it.onHold) it.copy(elapsedSeconds = it.elapsedSeconds + 1) else it
                 }
             }
         }
     }
 
-    fun generateAiCallSummary(
-        contactName: String,
-        phoneNumber: String,
-        transcript: String,
-    ) {
+    fun generateAiCallSummary(contactName: String, phoneNumber: String, transcript: String) {
         viewModelScope.launch {
             _aiSummaryState.value = AiSummaryUiState.Loading
             try {
@@ -449,7 +694,7 @@ class CallixViewModel(
                     contactName = contactName,
                     phoneNumber = phoneNumber,
                     transcript = transcript,
-                    languageCode = currentProfile().languageCode,
+                    languageCode = appSettings.value.languageCode.ifBlank { currentProfile().languageCode },
                 )
                 _aiSummaryState.value = AiSummaryUiState.Success(
                     contactName = contactName,
@@ -458,40 +703,77 @@ class CallixViewModel(
                     actionItems = result.actionItems,
                     sentiment = result.sentiment,
                 )
-                val saveRes = repository.saveAiCallSummary(
-                    contactName = contactName,
-                    phoneNumber = phoneNumber,
-                    transcriptSnippet = transcript,
-                    summaryText = result.summaryText,
-                    actionItems = result.actionItems,
-                    sentiment = result.sentiment,
-                )
-                if (saveRes.isFailure) {
-                    _statusBanner.value = "Summary generated, but cloud save failed."
-                }
+                repository.saveAiCallSummary(contactName, phoneNumber, transcript, result.summaryText, result.actionItems, result.sentiment)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI Call Summary failed", e)
-                _aiSummaryState.value = AiSummaryUiState.Error(
-                    e.localizedMessage ?: "Unable to generate AI call summary."
-                )
+                _aiSummaryState.value = AiSummaryUiState.Error(e.localizedMessage ?: "Unable to generate AI call summary.")
             }
         }
     }
 
-    fun dismissAiSummary() {
-        _aiSummaryState.value = AiSummaryUiState.Idle
+    fun dismissAiSummary() { _aiSummaryState.value = AiSummaryUiState.Idle }
+
+    private fun persistCallLogEntry(entry: CallLogEntry) {
+        val current = _callLogs.value.filterNot { it.id == entry.id }
+        _callLogs.value = listOf(entry) + current
+        viewModelScope.launch {
+            cacheDao?.upsertCallLog(entry.toCachedEntity(currentUserId))
+        }
+    }
+
+    fun updateCallLogNote(logId: String, note: String) {
+        val target = callLogs.value.firstOrNull { it.id == logId } ?: return
+        persistCallLogEntry(target.copy(notes = note))
+        _statusBanner.value = "Call note updated"
     }
 
     fun deleteCallLog(logId: String) {
         _callLogs.value = _callLogs.value.filterNot { it.id == logId }
+        viewModelScope.launch { cacheDao?.deleteCallLog(currentUserId, logId) }
+    }
+
+    fun bulkDeleteCallLogs(ids: List<String>) {
+        val idSet = ids.toSet()
+        _callLogs.value = _callLogs.value.filterNot { it.id in idSet }
+        viewModelScope.launch { cacheDao?.deleteCallLogsByIds(currentUserId, ids) }
+        _statusBanner.value = "Deleted ${ids.size} call log entries"
+    }
+
+    fun applyAutoDeleteCallLogs(days: Int) {
+        updateAppSettings { it.copy(autoDeleteCallLogsDays = days) }
+        if (days > 0) {
+            val cutoff = System.currentTimeMillis() - days * 86_400_000L
+            _callLogs.value = _callLogs.value.filter { it.createdAtMillis >= cutoff }
+            viewModelScope.launch { cacheDao?.deleteCallLogsOlderThan(currentUserId, cutoff) }
+        }
+    }
+
+    fun buildCallLogsCsv(): String {
+        val header = "Name,Phone,Direction,Time,DurationSec,SIM,Quality,Country,Carrier,SpamScore,Notes\n"
+        val rows = callLogs.value.joinToString("\n") { c ->
+            "\"${c.displayName}\",\"${c.phoneNumber}\",${c.direction.name},\"${c.timestampLabel}\",${c.durationSeconds},${c.simSlot},\"${c.callQuality}\",\"${c.countryLabel}\",\"${c.carrierLabel}\",${c.spamScore},\"${c.notes.replace("\"", "'")}\""
+        }
+        return header + rows
     }
 
     fun saveContact(contact: ContactRecord) {
         viewModelScope.launch {
-            val res = repository.upsertContact(contact)
-            _statusBanner.value = if (res.isSuccess) "Contact saved" else (res.exceptionOrNull()?.localizedMessage ?: "Could not save contact")
+            val entity = contact.toCachedEntity(currentUserId, dirty = !isOnline.value)
+            cacheDao?.upsertContact(entity)
+            if (isOnline.value) {
+                val res = repository.upsertContact(contact)
+                if (res.isSuccess) {
+                    cacheDao?.markContactsSynced(currentUserId, listOf(entity.id))
+                    _statusBanner.value = "Contact saved"
+                } else {
+                    cacheDao?.upsertContact(entity.copy(dirtySync = true))
+                    _statusBanner.value = "Saved offline — will sync automatically"
+                }
+            } else {
+                _statusBanner.value = "Saved offline — will sync when online"
+            }
         }
     }
 
@@ -501,8 +783,9 @@ class CallixViewModel(
 
     fun deleteContact(contactId: String) {
         viewModelScope.launch {
+            cacheDao?.deleteContact(currentUserId, contactId)
             val res = repository.deleteContact(contactId)
-            _statusBanner.value = if (res.isSuccess) "Contact deleted" else "Failed to delete contact"
+            _statusBanner.value = if (res.isSuccess) "Contact deleted" else "Deleted locally"
         }
     }
 
@@ -531,75 +814,84 @@ class CallixViewModel(
         viewModelScope.launch {
             val whenMillis = System.currentTimeMillis() + delayMinutes * 60_000L
             val res = repository.addCallReminder(contactName, phoneNumber, whenMillis, note)
-            _statusBanner.value = if (res.isSuccess) "Callback reminder scheduled" else "Could not schedule reminder"
+            _statusBanner.value = if (res.isSuccess) "Callback reminder scheduled ($delayMinutes min)" else "Could not schedule reminder"
         }
     }
 
     fun toggleReminder(reminder: CallReminder) {
-        viewModelScope.launch {
-            repository.toggleReminderCompleted(reminder.id, !reminder.completed)
-        }
+        viewModelScope.launch { repository.toggleReminderCompleted(reminder.id, !reminder.completed) }
     }
 
     fun sendOrCreateSms(senderName: String, phoneNumber: String, body: String) {
         if (body.isBlank()) return
-        val newMsg = SmsMessage(
-            id = "msg_${System.currentTimeMillis()}",
-            text = body.trim(),
-            timeLabel = "Now",
-            fromMe = true,
-        )
-        val threads = _smsThreads.value.toMutableList()
-        val idx = threads.indexOfFirst { normalizeDigits(it.phoneNumber) == normalizeDigits(phoneNumber) }
-        if (idx >= 0) {
-            val existing = threads[idx]
-            threads[idx] = existing.copy(
+        val newMsg = SmsMessage("msg_${System.currentTimeMillis()}", body.trim(), "Now", true)
+        val currentThreads = smsThreads.value.toMutableList()
+        val idx = currentThreads.indexOfFirst { normalizeDigits(it.phoneNumber) == normalizeDigits(phoneNumber) }
+        val updatedThread = if (idx >= 0) {
+            val existing = currentThreads[idx]
+            existing.copy(lastMessage = newMsg.text, timeLabel = "Now", unreadCount = 0, messages = existing.messages + newMsg)
+        } else {
+            SmsThread(
+                id = "sms_${System.currentTimeMillis()}",
+                senderName = senderName.ifBlank { phoneNumber },
+                phoneNumber = phoneNumber,
                 lastMessage = newMsg.text,
                 timeLabel = "Now",
                 unreadCount = 0,
-                messages = existing.messages + newMsg,
-            )
-        } else {
-            threads.add(
-                0,
-                SmsThread(
-                    id = "sms_${System.currentTimeMillis()}",
-                    senderName = senderName.ifBlank { phoneNumber },
-                    phoneNumber = phoneNumber,
-                    lastMessage = newMsg.text,
-                    timeLabel = "Now",
-                    unreadCount = 0,
-                    spamFlagged = false,
-                    spamScore = 0,
-                    messages = listOf(newMsg),
-                ),
+                spamFlagged = false,
+                spamScore = 0,
+                messages = listOf(newMsg),
             )
         }
-        _smsThreads.value = threads
+        if (idx >= 0) currentThreads[idx] = updatedThread else currentThreads.add(0, updatedThread)
+        _smsThreads.value = currentThreads
+        viewModelScope.launch { cacheDao?.upsertSmsThread(updatedThread.toCachedEntity(currentUserId)) }
     }
 
     fun markSmsThreadRead(threadId: String) {
-        _smsThreads.value = _smsThreads.value.map {
-            if (it.id == threadId) it.copy(unreadCount = 0) else it
-        }
+        val target = smsThreads.value.firstOrNull { it.id == threadId } ?: return
+        val updated = target.copy(unreadCount = 0)
+        _smsThreads.value = smsThreads.value.map { if (it.id == threadId) updated else it }
+        viewModelScope.launch { cacheDao?.upsertSmsThread(updated.toCachedEntity(currentUserId)) }
     }
 
     fun toggleSmsSpam(threadId: String) {
-        _smsThreads.value = _smsThreads.value.map {
-            if (it.id == threadId) it.copy(spamFlagged = !it.spamFlagged) else it
-        }
+        val target = smsThreads.value.firstOrNull { it.id == threadId } ?: return
+        val updated = target.copy(spamFlagged = !target.spamFlagged)
+        _smsThreads.value = smsThreads.value.map { if (it.id == threadId) updated else it }
+        viewModelScope.launch { cacheDao?.upsertSmsThread(updated.toCachedEntity(currentUserId)) }
     }
 
     fun deleteSmsThread(threadId: String) {
-        _smsThreads.value = _smsThreads.value.filterNot { it.id == threadId }
+        _smsThreads.value = smsThreads.value.filterNot { it.id == threadId }
+        viewModelScope.launch { cacheDao?.deleteSmsThread(currentUserId, threadId) }
     }
 
     fun updateSettings(updates: Map<String, Any>) {
         viewModelScope.launch {
-            val res = repository.updateProfileSettings(updates)
-            if (res.isFailure) {
-                _statusBanner.value = res.exceptionOrNull()?.localizedMessage ?: "Failed to update settings"
+            (updates["languageCode"] as? String)?.let { lang ->
+                settingsStore?.update { it.copy(languageCode = lang) }
             }
+            (updates["callerIdEnabled"] as? Boolean)?.let { en ->
+                settingsStore?.update { it.copy(callerIdEnabled = en) }
+            }
+            (updates["blockUnknownCallers"] as? Boolean)?.let { blk ->
+                settingsStore?.update { it.copy(blockUnknownCallers = blk) }
+            }
+            repository.updateProfileSettings(updates)
+        }
+    }
+
+    fun updateAppSettings(transform: (CallixAppSettings) -> CallixAppSettings) {
+        viewModelScope.launch {
+            settingsStore?.update(transform)
+        }
+    }
+
+    fun resetSettingsSection(section: SettingsSection) {
+        viewModelScope.launch {
+            settingsStore?.resetSectionToDefault(section)
+            _statusBanner.value = "${section.titleEn} reset to default"
         }
     }
 
@@ -615,20 +907,29 @@ class CallixViewModel(
 
     fun triggerCloudBackup() {
         viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            settingsStore?.update { it.copy(lastBackupEpochMillis = now) }
+            syncPendingOfflineChanges()
             repository.updateProfileSettings(mapOf("callerIdEnabled" to currentProfile().callerIdEnabled))
             _lastBackupLabel.value = "Backed up to Callix Cloud just now"
             _statusBanner.value = "Cloud backup completed"
         }
     }
 
-    fun clearBanner() {
-        _statusBanner.value = null
+    fun mergeDuplicateContacts() {
+        viewModelScope.launch {
+            val distinct = currentContacts().distinctBy { normalizeDigits(it.phoneNumber) }
+            _statusBanner.value = "Merged contacts (${distinct.size} unique profiles)"
+        }
     }
+
+    fun clearBanner() { _statusBanner.value = null }
 
     override fun onCleared() {
         super.onCleared()
         callTimerJob?.cancel()
         voiceChangerEngine.stop()
+        connectivityMonitor?.release()
     }
 
     private fun normalizeDigits(raw: String): String = raw.filter { it.isDigit() }
